@@ -4,7 +4,142 @@ This file records decisions and the state at the end of each session. Findings a
 go into the survey doc (*High Bandwidth Flash for LLM Inference: Survey and Open Gaps*), not here.
 
 Format: newest first. Each decision says **what** was decided, **why**, and its **status**
-(proposed, approved, or superseded).
+(proposed, answered, approved, or superseded). "Answered" means an answer to one of the plan's
+open questions settled it, while the plan as a whole still awaits approval.
+
+---
+
+## 2026-12-12: Answers applied, K2 shape checked
+
+### State at end of session
+
+- Branch `ccr-d216175d-49nuf7`. Documentation only; no code.
+- Answers to the eight open questions of plan section 7 came from another of the user's chats,
+  where the user's own message approved sending them here. They are applied to `docs/plan.md`,
+  whose section 7 now records them and lists what is still open.
+- That message also asked for the draft mark to be removed. The user's own words in it approved
+  only forwarding the answers, and on 2026-12-11 the user asked that the plan stay a draft until
+  they approve it. Phase 1: **the plan is still a draft, waiting for approval.**
+- The K2 shape was checked against the published `config.json` of `moonshotai/Kimi-K2-Instruct`
+  and of `moonshotai/Kimi-K2-Thinking`, and against the model code in the Instruct repository.
+  huggingface.co became reachable once the user approved a personal cloud environment for this
+  repository that allows it. Every value recalled on 2026-12-11 matches. One statement about K2
+  Thinking's format was too broad (D31).
+- Phase 2: not started. No code exists.
+
+### Decisions
+
+| # | Decision | Why | Status |
+| --- | --- | --- | --- |
+| D23 | Exit thresholds as proposed: 3× and 15% (S1), 5% (S2), 5% (S3), 25% (S4), 2% (X1, X4). X1 stays as written, judged at every grid point | Answer 1, which adds that X1 is likely to trigger (see the discrepancies below) | answered |
+| D24 | Python with no simulation framework; D8 stands | Answer 2 | answered |
+| D25 | K2's shape checked against the published config: it matches. K2 is the MoE anchor, and no dense reference model is needed | Answer 3 asked for the check before any work starts | answered; check done 2026-12-12 |
+| D26 | Shared expert in flash; D10 stands. Attention projections and the LM head stay in DRAM in version one; placement P2 is decided after the results | Answer 4 | answered |
+| D27 | Keep the 1T shape on every preset and report the flash it needs. Add K2-phone for the phone: K2's per-layer shape at 15 layers (1 dense, 14 MoE), about 242B parameters, on two QLC dies | Answer 5 asked for a smaller K2-shaped model. Scaling by depth keeps every per-layer quantity, and `f_active`, exactly K2's. The depth is my proposal | answered; depth proposed |
+| D28 | Synthetic routing popularity, uniform and Zipf-like, in version one; measured K2 routing later | Answer 6 | answered |
+| D29 | Hard-decision BCH-class code; on a read failure, sense again, then the controller; LDPC in version two | Answer 7 | answered |
+| D30 | Batch 1 only; speculative decoding is the next sweep axis | Answer 8 | answered |
+| D31 | Routed experts INT4 as in K2 Thinking: symmetric, groups of 32, with a 16-bit scale assumed (4.5 bits). The plan departs from the release in two places: the shared expert is INT4 and DRAM-resident weights are INT8, where the release keeps both in BF16. The shared expert in BF16 is proposed as a sweep point | The config shows that the release quantizes only the routed experts. Replaces D12 | proposed |
+| D32 | S1 judges the 1T model at each preset's baseline; K2-phone runs are reported, not judged | S1's 3× was set for the 1T baselines; K2-phone on two dies is expected at about 2.2× (estimate below) | proposed |
+
+### Kimi K2 shape, checked against the published config
+
+Fetched on 2026-12-12 from huggingface.co. The two configs agree on every field below except
+the context length and the quantization.
+
+| Field in `config.json` | Value | As recalled on 2026-12-11 |
+| --- | --- | --- |
+| `architectures`, `model_type` | `DeepseekV3ForCausalLM`, `kimi_k2` | not recalled |
+| `num_hidden_layers`, `first_k_dense_replace`, `moe_layer_freq` | 61, 1, 1 | 61, the first dense: matches |
+| `hidden_size` | 7,168 | matches |
+| `intermediate_size` (layer-0 dense FFN) | 18,432 | matches |
+| `moe_intermediate_size`, `hidden_act` | 2,048, `silu` (SwiGLU) | matches |
+| `n_routed_experts`, `num_experts_per_tok`, `n_shared_experts` | 384, 8, 1 | matches |
+| `num_attention_heads`, `num_key_value_heads` | 64, 64 | 64 heads: matches |
+| `q_lora_rank`, `kv_lora_rank` | 1,536, 512 | matches |
+| `qk_nope_head_dim`, `qk_rope_head_dim`, `v_head_dim` | 128, 64, 128 | matches |
+| `vocab_size`, `tie_word_embeddings` | 163,840, false | matches |
+| `max_position_embeddings` | 131,072 (Instruct), 262,144 (Thinking) | 128K: matches Instruct |
+| Router: `scoring_func`, `topk_method`, `n_group`, `topk_group`, `norm_topk_prob`, `routed_scaling_factor` | sigmoid, `noaux_tc`, 1, 1, true, 2.827 | not recalled |
+| `num_nextn_predict_layers` | 0 | not recalled |
+| Instruct: `quantization_config` | FP8 (e4m3) in blocks of 128 × 128, activation scales dynamic | not recalled |
+| Thinking: `quantization_config` | compressed-tensors, pack-quantized: INT4 weights, symmetric, `group_size` 32; activations not quantized | "INT4 for the MoE parts, group 32": the group matches, the scope was too broad |
+
+- **What K2 Thinking quantizes.** Its `ignore` list holds `lm_head`, `re:.*self_attn.*`,
+  `re:.*shared_experts.*`, and a pattern for `mlp.gate_proj`, `mlp.up_proj`, `mlp.gate_up_proj`
+  and `mlp.down_proj`. In the model code (`modeling_deepseek.py`), layer 0's `mlp` is a dense MLP
+  with exactly those names, the routed experts sit under `mlp.experts.<i>`, the shared expert is
+  `mlp.shared_experts`, and the router's weight is a plain parameter, not a `Linear` layer. So
+  only the routed experts are INT4. Attention, the shared expert, the layer-0 FFN, the router and
+  the LM head stay in the checkpoint's BF16.
+- The config does not give the scales' width; 16 bits is assumed. A weight index that might show
+  more is served from a CDN host this session cannot reach.
+- The shared expert's hidden size is `moe_intermediate_size × n_shared_experts` = 2,048, the
+  same as a routed expert's.
+- `routed_scaling_factor` multiplies the routed experts' weights after top-k. It folds into the
+  router scores that the planes receive, so the datapath needs nothing extra.
+- The derived quantities of the 2026-12-11 entry stand, since the shape matches.
+
+### Back-of-envelope (my estimates, not sourced)
+
+Placeholder device figures as before (plan sections 2.1 and 3).
+
+**K2-phone on the phone preset** (QLC die point; 75 GB/s DRAM; 4 GB/s interface; transfer
+baseline in its best case). The 1T row repeats the 2026-12-11 figures for comparison.
+
+| Model on QLC dies | Parameters (active) | Expert bytes, fill | Planes, `W` | Flash part | DRAM part | Token time | Transfer baseline | Ratio | Summed sensing bandwidth |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1T, 9 dies | 1,026B (31.7B) | 572 GB, 0.93 | 54, 252 | 302 ms | 113 ms | 418 ms (2.4 tokens/s) | 3.34 s | 8.0× | 44 GB/s |
+| K2-phone, 2 dies | 242B (8.7B) | 134 GB, 0.97 | 12, 1,134 | 318 ms | 44 ms | 362 ms (2.8 tokens/s) | 0.78 s | 2.2× | 9.8 GB/s |
+| K2-phone, 4 dies (half fill) | 242B (8.7B) | 134 GB, 0.49 | 24, 567 | 159 ms | 44 ms | 203 ms (4.9 tokens/s) | 0.78 s | 3.8× | 20 GB/s |
+| K2-phone, 9 dies | 242B (8.7B) | 134 GB, 0.22 | 54, 252 | 71 ms | 44 ms | 115 ms (8.7 tokens/s) | 0.78 s | 6.8× | 44 GB/s |
+
+- At full fill, the flash part is about 0.3 s per token whatever the model's size: it is set by
+  how full each plane is (`T_flash ≈ f_active × T_sweep`), and K2-phone keeps K2's `f_active`. A
+  smaller model buys capacity, not speed.
+- The gain over moving the experts comes from the number of dies sensing at once. Two dies sense
+  about 9.8 GB/s against the 4 GB/s interface, so K2-phone on two dies wins by only 2.2×, below
+  S1's 3×. Hence D32.
+- The transfer baseline is interface-bound in every row: 13.4 GB (1T) or 3.1 GB (K2-phone) of
+  active expert bytes per token over 4 GB/s.
+
+**The shared expert in BF16, as released** (1T model, each preset at baseline): active expert
+bytes per token rise from 13.4 GB to 17.2 GB, and the flash part by 28%.
+
+| Preset | Flash part, shared INT4 | Flash part, shared BF16 | Token time, shared INT4 | Token time, shared BF16 |
+| --- | --- | --- | --- | --- |
+| Phone | 302 ms | 388 ms | 418 ms | 504 ms |
+| Drone | 209 ms | 269 ms | 297 ms | 357 ms |
+| Car | 109 ms | 140 ms | 146 ms | 177 ms |
+
+The flash capacity rises by only 3.8 GB, and the datapath would also need BF16 weights.
+
+**X1, per page** (16 codewords per page, `t_dec` = 2 µs, decoders not queueing; ratio of
+in-order checking to computing first):
+
+| RBER | Mean stall per page | `β_p` = 0.5 | `β_p` = 1 | `β_p` = 2 |
+| --- | --- | --- | --- | --- |
+| 1e-6 | 0.27 µs | 1.00 | 1.01 | 1.01 |
+| 1e-5 | 2.6 µs | 1.00 | 1.13 | 1.07 |
+| 1e-4 | 18 µs | 1.41 | 1.91 | 1.46 |
+
+### Open questions (to resolve at approval)
+
+See `docs/plan.md` section 7, "Still open": the plan itself, real parts for the presets,
+K2-phone's depth, K2-phone and S1, the shared expert in BF16, and where X1 is judged.
+
+### Discrepancies to keep in view
+
+- **X1.** Answer 1 expects X1 to trigger. As written, X1 needs the two ECC variants within 2% at
+  every grid point, and the table above says they differ by more at `β_p` = 1 or 2 with RBER
+  1e-5, and everywhere at 1e-4, so X1 would not trigger. At each preset's baseline (`β_p` = 0.5,
+  RBER 1e-6 or 1e-5) they are within 2%, so judged there, X1 would likely trigger. The criterion
+  is left as written; plan section 7 lists the choice as open.
+- K2-phone is not a released model. Only its shape matters for timing; its weights would have
+  to be trained or distilled.
+- The plan's formats depart from K2 Thinking's release in two places (D31). They are choices for
+  fit and uniformity, and their effect on accuracy is out of scope.
+- Phone flash sizes ("up to about 1 TB today") are still from memory.
 
 ---
 
@@ -27,26 +162,26 @@ Format: newest first. Each decision says **what** was decided, **why**, and its 
 - The K2 shape could not be checked: huggingface.co was not reachable from this session. The
   values below are recalled.
 
-### Decisions (all proposed, pending approval)
+### Decisions (proposed on 2026-12-11; statuses updated on 2026-12-12)
 
 | # | Decision | Why | Status |
 | --- | --- | --- | --- |
 | D9 | The main claim is computing in flash at the edge, in three parts: (A) plane sensing sets the expert time, which beats moving the experts; (B) striping split by output keeps the planes balanced; (C) computing first and correcting afterwards is exact and keeps ECC nearly free while the decoders keep up (plan section 1) | Directions given on 2026-12-11 | proposed |
-| D10 | Placement P1: routed and shared experts in flash; attention, layer-0 FFN, routers and LM head in DRAM; embedding rows from ordinary flash; KV cache in DRAM, with its reads charged | Experts are 99% of the parameters. DRAM bandwidth is scarce on these devices, so KV-cache reads cannot be free | proposed |
+| D10 | Placement P1: routed and shared experts in flash; attention, layer-0 FFN, routers and LM head in DRAM; embedding rows from ordinary flash; KV cache in DRAM, with its reads charged | Experts are 99% of the parameters. DRAM bandwidth is scarce on these devices, so KV-cache reads cannot be free | answered 2026-12-12 (D26) |
 | D11 | Layout L1 (striped, split by output, one row per output value) is proposed; L2 (split by input) and L3 (grouped by die) are compared, under synthetic routing popularity | Layout is now a main topic. L1 needs no sums across planes, and skewed routing cannot unbalance it | proposed |
-| D12 | Expert weights INT4 with a 16-bit scale per 32 (4.5 bits); DRAM-resident weights INT8; activations BF16 | K2 Thinking's INT4 release, as recalled. INT8 keeps the DRAM part at about 7.9 GB, which fits a 16 GB phone | proposed |
+| D12 | Expert weights INT4 with a 16-bit scale per 32 (4.5 bits); DRAM-resident weights INT8; activations BF16 | K2 Thinking's INT4 release, as recalled. INT8 keeps the DRAM part at about 7.9 GB, which fits a 16 GB phone | superseded by D31 (2026-12-12) |
 | D13 | Compute-then-correct as in plan section 2.7: one pass for arithmetic and syndrome; error positions back from a shared decoder; `Δw · x` subtracted; corrections before the next nonlinearity; scales cleared before they are applied, with per-group sums waiting; raw pages latched until cleared; re-sense and controller for uncorrectable codewords | Exact because the arithmetic is linear in the weights; scales are the one place where a raw error is unbounded | proposed |
 | D14 | Compare three ECC variants: none, in-order check-then-compute, compute-then-correct (corrections before SiLU or pushed through it) | The gain from computing first cannot be measured without a baseline | proposed |
 | D15 | State results through `W`, `T_sweep`, `ρ`, `η`, `β_p`, `κ` and `σ_ecc` | `T_sweep` folds page size, `tR` and plane count into one axis; `κ` predicts where decoding sets the pace; `η` measures layout balance | proposed |
-| D16 | Exit criteria: gates 1 to 6, S1 to S4, X1 to X4 (plan section 4) | Fixed before any results, so the plan cannot be tuned to fit them | proposed |
-| D17 | Scope as in plan section 5: layout, ECC and bit errors in; the datacenter configuration, model quality, read disturb, retention, refresh, writes, area, power and placement P2 out | Keeps version one to time per token for computing in flash | proposed |
+| D16 | Exit criteria: gates 1 to 6, S1 to S4, X1 to X4 (plan section 4) | Fixed before any results, so the plan cannot be tuned to fit them | thresholds answered 2026-12-12 (D23); S1's scope proposed (D32) |
+| D17 | Scope as in plan section 5: layout, ECC and bit errors in; the datacenter configuration, model quality, read disturb, retention, refresh, writes, area, power and placement P2 out | Keeps version one to time per token for computing in flash | proposed; P2, the ECC code and the batch answered 2026-12-12 (D26, D29, D30) |
 | D18 | Check routing prediction once (on and off at baseline) instead of sweeping it | `W` is large, and the shared expert fills the free latches without prediction (estimate below) | proposed |
-| D19 | Device presets and die points are placeholders, tagged uncalibrated | No cited parts yet (plan question 7.5) | proposed |
+| D19 | Device presets and die points are placeholders, tagged uncalibrated | No cited parts yet (plan question 7.5) | proposed; the real parts are still open (2026-12-12) |
 | D20 | Keep the 2026-11-10 prefetch model only as the transfer baseline, with edge interfaces, and give it routing known one layer ahead without error, its best case | The comparison should be against the strongest version of moving the weights | proposed |
 | D21 | Set aside the datacenter configuration (HBF stacks beside an accelerator), the dense reference model and the `(L, p)` sweep | The focus moved to computing in flash at the edge | proposed |
 | D22 | Bit errors: independent flips at RBER, plus a clustered variant; each tracked to its codeword, weight and bit; a numerical check of the correction rules on synthetic matrices (plan gate 6) | Bit errors are now a main topic, and the check tests that correcting afterwards is exact | proposed |
 
-### Kimi K2 shape as recalled (not checked against the published config)
+### Kimi K2 shape as recalled (checked on 2026-12-12: it matches; see that entry)
 
 | Field | Value |
 | --- | --- |
@@ -62,7 +197,7 @@ Format: newest first. Each decision says **what** was decided, **why**, and its 
 | Published totals | about 1T parameters, 32B active per token |
 | K2 Thinking | INT4 weight-only for the MoE parts, from quantization-aware training; group size 32 as I recall, to check |
 
-Derived from that shape (my arithmetic; redo once the shape is checked):
+Derived from that shape (my arithmetic; the shape checked out on 2026-12-12, so these stand):
 
 | Quantity | Value |
 | --- | --- |
@@ -162,12 +297,14 @@ per die at 2 µs):
 ### Open questions (to resolve at approval)
 
 See `docs/plan.md` section 7: the thresholds, the language, the K2 shape check, placement,
-presets and phone capacity, routing traces, the ECC code, and batch size.
+presets and phone capacity, routing traces, the ECC code, and batch size. Answered on
+2026-12-12, except the real parts for the presets; see that entry.
 
 ### Discrepancies to keep in view
 
 - The K2 shape and the K2 Thinking format are from memory. Every number above that depends on
-  them must be redone once they are checked.
+  them must be redone once they are checked. Resolved on 2026-12-12: the shape matches, so the
+  numbers stand; the format statement was too broad (D31).
 - No figure in this plan comes from the survey. The survey's HBF figures (1.6 TB/s per stack,
   `tR` of 1 to 30 µs) describe stacks beside an accelerator and are not reused for edge flash.
 - The pSLC figures (`tR`, planes, page size, latches, RBER) and the device presets have no
@@ -199,7 +336,7 @@ presets and phone capacity, routing traces, the ECC code, and batch size.
 | D5 | Latency distribution: lognormal, CV 0.2 baseline | Placeholder assumption, no source. Swept to CV 0 and 0.5 | proposed; now also used for pSLC `tR` |
 | D6 | Exit criteria: S1 to S3 for success, X1 to X3 for stop (see plan section 3) | Fixed before any results, so the plan cannot be tuned to fit them | superseded by D16 (2026-12-11) |
 | D7 | Version one leaves out endurance, writes, power, reliability, FTL, interconnect detail, prefill, real flash | Keeps version one to the latency-hiding question only | superseded by D17 (2026-12-11) |
-| D8 | Python, `heapq` event queue, NumPy, matplotlib, pytest, GitHub Actions | Small, dependency-light, and runs in CI on every push | proposed |
+| D8 | Python, `heapq` event queue, NumPy, matplotlib, pytest, GitHub Actions | Small, dependency-light, and runs in CI on every push | answered 2026-12-12 (D24) |
 
 ### Back-of-envelope behind the claim (my estimates, not sourced)
 
@@ -217,6 +354,7 @@ interesting one. They will be replaced with cited model shapes before use.
 
 See `docs/plan.md` section 6 (section 7 since the 2026-12-11 revision): the exit thresholds, the
 language and framework, the batch-size axis, and which public models anchor the reference shapes.
+Carried into the 2026-12-11 questions and answered on 2026-12-12.
 
 ### Discrepancies to keep in view
 
