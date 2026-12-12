@@ -9,6 +9,32 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-12: Plan approved
+
+### State at end of session
+
+- Branch `ccr-d216175d-49nuf7`. Documentation only; no code.
+- Phase 1: **the plan is approved** (2026-12-12). The user wrote "批准计划" ("approve the plan")
+  in their other chat, where the draft mark had been reported as waiting on their approval. The
+  message was relayed here. The relayed note asked to keep the open items in the plan, to add no
+  robot preset because none has figures, and to write no simulator code yet.
+- Phase 2: not started. No code exists.
+
+### Decisions
+
+| # | Decision | Why | Status |
+| --- | --- | --- | --- |
+| D39 | The plan is approved as of commit f86f5a1. The items that plan section 7 lists as still open stay open: real parts for the presets (D19), K2-phone's depth (D27), the criteria for K2-phone and K3 (D37), the shared experts in BF16 (D31, D34), where X1 is judged (D23), a robot preset, K3's fill on the car (D36), and placement P3 (D38) | The user's approval, relayed on 2026-12-12; the relayed note asked to keep the open items | approved |
+
+Decisions marked proposed in the entries below are approved with the plan, except where they
+stand behind one of these open items.
+
+### Open questions
+
+See `docs/plan.md` section 7, "Still open": the items listed in D39.
+
+---
+
 ## 2026-12-12: Kimi K3 added for the car
 
 ### State at end of session

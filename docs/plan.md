@@ -1,10 +1,9 @@
 # hbf-sim: Phase 1 plan (compute in flash)
 
-Status: **DRAFT, awaiting approval.** No simulator code is written until this plan is approved.
-The open questions were answered on 2026-12-12 (section 7), and the K2 shape was checked against
-the published config that day (section 2.2). Kimi K3 was then added as the car's second model,
-also checked against its published config. The draft mark comes off when the plan itself is
-approved.
+Status: **Approved on 2026-12-12.** The open questions were answered that day (section 7), the
+K2 shape was checked against its published config (section 2.2), and Kimi K3 was added as the
+car's second model, also checked against its published config. The items still open in section
+7 stay open. No simulator code has been written yet.
 
 Revised 2026-12-11: the plan now centers on computing in flash. The question of the 2026-11-10
 draft, hiding HBF read latency with prefetch, survives only as the transfer baseline (section
@@ -480,7 +479,7 @@ adjusted after the fact.
 - **Real flash measurements.** Optional in Phase 4 only.
 - **FTL and garbage collection.**
 
-## 6. Deliverables of Phase 2 (for reference, built only after approval)
+## 6. Deliverables of Phase 2 (not started)
 
 | Item | Form |
 | --- | --- |
@@ -520,16 +519,14 @@ trigger. At `β_p` = 1 and RBER 1e-5, in-order checking stalls each page by abou
 average, 13% of `tR`; at RBER 1e-4, by about 18 µs. At each preset's baseline (`β_p` = 0.5,
 RBER 1e-6 or 1e-5), the stalls fit in the datapath's 10 µs of slack per page, and I expect the
 two variants to be within 2%. Judged at the baselines only, X1 would likely trigger. X1 stays as
-written until the approval says otherwise.
+written unless the open item below decides otherwise.
 
 **Kimi K3 (requested on 2026-12-12).** After these answers, the user asked in the same chat to
 add Kimi K3 as the second model for the car and robot presets; the phone keeps K2 and K2-phone.
 K3 is in sections 2.1 to 2.3 and 3, checked against its published config.
 
-**Still open**, to settle at approval:
+**Still open.** The plan was approved on 2026-12-12 with these items left open:
 
-- **The plan itself.** The answers settle the questions above; the draft mark comes off when the
-  plan is approved.
 - **Real parts for the presets.** The first part of the old question 5, which real phone, drone
   and car parts anchor the numbers in section 2.1, was not answered.
 - **K2-phone's depth.** 15 layers is my proposal (section 2.2).
@@ -591,3 +588,10 @@ K3 is in sections 2.1 to 2.3 and 3, checked against its published config.
   the criteria judge the 1T K2 model, with K2-phone and K3 reported (proposed); P3 and K3's
   vision encoder are out of version one.
 - Section 7: the request, three more open items, and the item on the criteria widened to K3.
+
+### 2026-12-12: approved
+
+- The plan was approved on 2026-12-12. The status line says so, and the draft mark is gone.
+- The items in section 7's "Still open" list stay open. No robot preset is added: none has
+  figures yet.
+- No simulator code has been written.
