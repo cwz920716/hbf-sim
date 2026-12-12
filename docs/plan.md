@@ -2,7 +2,8 @@
 
 Status: **DRAFT, awaiting approval.** No simulator code is written until this plan is approved.
 The open questions were answered on 2026-12-12 (section 7), and the K2 shape was checked against
-the published config that day (section 2.2). The draft mark comes off when the plan itself is
+the published config that day (section 2.2). Kimi K3 was then added as the car's second model,
+also checked against its published config. The draft mark comes off when the plan itself is
 approved.
 
 Revised 2026-12-11: the plan now centers on computing in flash. The question of the 2026-11-10
@@ -75,6 +76,14 @@ and to find where queueing, page granularity and tails move the real answer.
   about 0.3 s per token in flash, as the 1T model does on nine. Fewer dies also leave less to
   gain: two dies sense about 10 GB/s in total against the phone's 4 GB/s interface, so K2-phone
   beats the transfer baseline by only about 2×.
+- **(A), K3 on the car.** About 0.39 s per token at full fill (32 dies), 6× faster than moving
+  its experts. But the DRAM part, mostly the KDA layers' weights, is about half the token time,
+  and 62% at half fill. Moving the KDA layers to the flash side (placement P3) cuts the round
+  trips from 92 to 24 per token, which saves only about 3 ms at the plan's I/O figures. Its real
+  effect is that about 37B always-active parameters are sensed by the planes instead of read from
+  DRAM. That pays only where the planes have time to spare: about 1.5× at half fill with 4-bit
+  weights and under 1.1× at full fill. INT8 weights lose at full fill, and BF16 weights at either
+  fill.
 - **(B)** Striping split by output stays balanced by construction. Splitting by input instead
   adds 6 to 33 ms per token of partial sums if each die adds up its planes first, and 36 to 198
   ms if not. Grouping each expert on one die is 2.6× to 5× slower at batch 1, because 8 chosen
@@ -103,17 +112,23 @@ The three classes share the model and the flash scheme. They differ on the main-
 how much flash silicon they carry. All values are placeholders, to be replaced by cited parts
 (still open, section 7).
 
-| Preset | DRAM bandwidth | DRAM size | Die point and fill (section 3) | External flash interface (transfer baseline) | Baseline RBER | Extra outputs |
-| --- | --- | --- | --- | --- | --- | --- |
-| Phone | 75 GB/s | 16 GB | QLC, full | 4 GB/s | 1e-6 | event counts per token |
-| Drone | 100 GB/s | 32 GB | TLC, full | 7 GB/s | 1e-5 (wide temperature range) | p99 token latency |
-| Car | 250 GB/s | 64 GB | TLC, half | 14 GB/s | 1e-5 (automotive temperature range) | p99 token latency |
+| Preset | Models | DRAM bandwidth | DRAM size | Die point and fill (section 3) | External flash interface (transfer baseline) | Baseline RBER | Extra outputs |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Phone | K2 (1T), K2-phone | 75 GB/s | 16 GB | QLC, full | 4 GB/s | 1e-6 | event counts per token |
+| Drone | K2 (1T) | 100 GB/s | 32 GB | TLC, full | 7 GB/s | 1e-5 (wide temperature range) | p99 token latency |
+| Car | K2 (1T), K3 | 250 GB/s | 64 GB | TLC; half for K2, full for K3 | 14 GB/s | 1e-5 (automotive temperature range) | p99 token latency |
 
 "Fill" is the fraction of each plane that holds weights. At half fill the model is spread over
 twice the dies, so each plane senses half as many pages per token. Capacity is the hard limit
 for the phone: the 1T model's experts need about 572 GB of pSLC, and the plan reports that
 figure rather than shrinking the model (item 7.5). The phone preset also runs K2-phone
 (section 2.2) on two QLC dies.
+
+The car also runs Kimi K3 (section 2.2). Its experts need about 1.45 TB of pSLC: 32 TLC dies at
+full fill, about 4.4 TB of TLC silicon, or 64 dies at half fill. Full fill, the least silicon, is
+proposed as K3's baseline (section 7). K3 does not fit the drone: its DRAM-resident weights alone
+are about 43 GB at INT8. The request for K3 also named a robot preset, which the plan does not
+have (section 7).
 
 ### 2.2 Model and formats
 
@@ -131,20 +146,40 @@ Scaling by depth keeps every per-layer quantity exactly K2's, including the acti
 no new dimension has to be invented. The depth is my proposal; the answer asked only for a
 smaller K2-shaped model (item 7.5).
 
-**Formats.** Routed experts are INT4 as in K2 Thinking's release: symmetric, one scale per group
-of 32 weights. The config does not state the scale's width; 16 bits is assumed, so 4.5 bits per
-weight. K2 Thinking keeps everything else in BF16: attention, the routers, the shared experts,
-the layer-0 dense FFN and the LM head. This plan departs from it in two places, and accuracy
-effects of both are out of scope:
+**Second model for the car (Kimi K3).** Checked on 2026-12-12 against the published
+`config.json`, model card and model code of `moonshotai/Kimi-K3` on Hugging Face. 93 layers, the
+first dense; in each of the other 92, 896 routed experts with 16 active per token, plus 2 shared
+experts. About 2.8T parameters in total and 104B active per token. It differs from K2 in five
+ways that matter here:
 
-- The shared expert is stored at INT4 like the routed experts, so everything in flash has one
-  format. BF16, as released, is proposed as a sweep point (section 7); by my estimate it adds
-  about 28% to the flash part and about 20% to the token time.
-- Weights kept in DRAM are INT8, so that they fit a 16 GB phone.
+- **Latent experts.** The routed experts work in 3,584 dimensions. A projection takes the
+  7,168-wide input down before them, and another takes their weighted sum back up after a norm.
+  Each routed expert is three 3,584 × 3,072 matrices. The two shared experts take the full input,
+  as one MLP with hidden size 6,144.
+- **Attention.** 69 layers of Kimi Delta Attention (KDA), a linear attention with a fixed-size
+  state per layer, and 24 layers of gated MLA with a KV cache: every fourth layer, plus the last.
+  KDA's weights are large: 30.6B parameters, against 5.6B for the MLA layers.
+- **Activation.** SiTU-GLU: the gate output goes through `β·tanh(gate/β)·σ(gate)` with β = 4, and
+  the up output through a soft clip, `25·tanh(up/25)`.
+- **Attention residuals.** Each layer's input is a learned mix of the outputs of earlier
+  12-layer blocks. The mix works on a few vectors on the main chip and does not touch the flash.
+- **Vision.** A 0.4B vision encoder, out of scope here.
 
-Activations are BF16.
+**Formats.** Routed experts keep each release's 4-bit format. K2's are INT4 as in K2 Thinking's
+release: symmetric, one scale per group of 32 weights. The config does not state the scale's
+width; 16 bits is assumed, so 4.5 bits per weight. K3's are MXFP4 as released: 4-bit floats with
+an 8-bit power-of-two scale per 32 weights, 4.25 bits per weight. Both releases keep the rest in
+BF16, including attention, the routers, the shared experts, the layer-0 dense FFN and the LM
+head. This plan departs from them in two places, and accuracy effects of both are out of scope:
 
-### 2.3 Placement (P1)
+- The shared experts are stored in the routed experts' 4-bit format, so each model has one format
+  in flash. BF16, as released, is proposed as a sweep point (section 7); for K2, by my estimate,
+  it adds about 28% to the flash part and about 20% to the token time.
+- Weights kept in DRAM are INT8, so that they fit a 16 GB phone and, for K3, the car's 64 GB.
+
+Activations are BF16. K3 was trained with MXFP8 activations.
+
+### 2.3 Placement (P1; P3 for K3)
 
 | What | Where | Why |
 | --- | --- | --- |
@@ -154,13 +189,25 @@ Activations are BF16.
 | Embedding table | ordinary flash storage | one 14 KB row per token |
 | KV cache, activations | DRAM | KV-cache reads are charged against DRAM bandwidth, which is scarce on these devices |
 
+For K3, P1 also keeps the latent projections on the main chip. DRAM then holds about 43 GB of
+weights at INT8, 31 GB of them KDA's, plus the KDA state (217 MB at BF16, 434 MB at FP32) and the
+MLA KV cache. Each MoE layer is one round trip between the main chip and the flash: 92 per
+token.
+
+**Placement P3 (K3 only; open, section 7).** The KDA layers, the routers, the latent projections
+and the layer-0 FFN move to the flash side and are computed beside the planes, like the experts.
+Only the 24 gated MLA layers and the LM head stay on the main chip. That leaves 24 round trips
+per token and about 37B always-active parameters in flash. It also needs the KDA state and a KDA
+datapath on the flash side.
+
 ### 2.4 Flash and the plane datapath
 
 NAND dies run in pSLC mode, one bit per cell: a third of a TLC die's capacity or a quarter of a
 QLC die's, in exchange for faster sensing and fewer raw bit errors. The CMOS beside each plane
 (under the array or bonded to it) gets a small digital datapath: a multiply-accumulate (MAC)
-array for INT4 weights and BF16 activations, a syndrome generator that reads the same data
-stream, buffers for the activation vector and for `h`, and output registers. A sensed page goes
+array for 4-bit weights (INT4 for K2, MXFP4 for K3) and BF16 activations, a syndrome generator
+that reads the same data stream, buffers for the activation vector and for `h`, and output
+registers. A sensed page goes
 from its latch straight into this datapath. Only small vectors cross the die's I/O: activations,
 routing results, syndromes, error positions and outputs.
 
@@ -205,6 +252,12 @@ distribution, uniform or Zipf-like (item 7.6).
 7. ECC corrections (section 2.7) must land before step 3's SiLU uses a value and before step 6
    releases the output.
 
+For K3, the main chip sends two input vectors: the 3,584-wide latent input for the routed experts
+(7 KB) and the full 7,168-wide input for the shared experts (14 KB). Phase A covers 16 routed
+experts and the shared MLP, so `h` has 16 × 3,072 + 6,144 values (108 KB). The planes send back
+the routed experts' weighted sum (3,584 values) and the shared output (7,168 values), and the
+main chip applies the norm and the up projection.
+
 ### 2.7 ECC: compute first, correct after
 
 Each page carries a hard-decision BCH-class code: 1 KB codewords, each correcting up to `t` bit
@@ -237,6 +290,10 @@ Four rules keep this correct (proposed):
    holds latches and can stall sensing.
 4. **Nothing uncorrected leaves the layer.** A layer output is released only after every codeword
    that fed it is cleared or corrected. This matters most for the car (functional safety).
+
+For K3, SiTU-GLU also passes the up outputs through a soft clip, so rule 1 covers them too.
+MXFP4's 8-bit power-of-two scales fall under rule 2 as the 16-bit scales do: one flipped bit can
+change a scale by a large power of two.
 
 **ECC variants compared.**
 
@@ -297,14 +354,16 @@ HBF stacks beside an accelerator, not edge flash. Sources are to be found and ci
 
 | Parameter | Baseline | Sweep | Source | Status |
 | --- | --- | --- | --- | --- |
-| Model shape | Kimi K2, 1T (section 2.2) | 1T on every preset; K2-phone (15 layers) on the phone | published `config.json`, checked 2026-12-12; K2-phone's depth is my proposal | verified; depth proposed |
-| Routed-expert weight format | INT4, symmetric, a 16-bit scale per 32 weights (4.5 bits) | group of 32 or 128 | K2 Thinking's quantization config (INT4, symmetric, group 32); the scale's width is my assumption | group verified; scale width assumed |
-| Shared-expert format | INT4, as the routed experts | also BF16, as released (proposed, section 7) | my choice; K2 Thinking keeps it BF16 | n/a |
-| DRAM-resident weight format | INT8 | INT4 with scales, INT8 | my choice; K2 Thinking keeps these BF16 | n/a |
+| Model shape | Kimi K2, 1T (section 2.2) | 1T on every preset; K2-phone (15 layers) on the phone; Kimi K3 on the car | published `config.json` of K2 and of K3, checked 2026-12-12; K2-phone's depth is my proposal | verified; depth proposed |
+| Routed-expert weight format, K2 | INT4, symmetric, a 16-bit scale per 32 weights (4.5 bits) | group of 32 or 128 | K2 Thinking's quantization config (INT4, symmetric, group 32); the scale's width is my assumption | group verified; scale width assumed |
+| Routed-expert weight format, K3 | MXFP4: 4-bit floats, an 8-bit power-of-two scale per 32 weights (4.25 bits) | fixed | K3's quantization config and model card | verified |
+| Shared-expert format | the routed experts' format | also BF16, as released (proposed, section 7) | my choice; both releases keep them BF16 | n/a |
+| DRAM-resident weight format | INT8 | INT4 with scales, INT8 | my choice; both releases keep these BF16 | n/a |
+| Placement | P1 | P1; also P3 for K3 if approved (section 7) | design variable | n/a |
 | Batch size | 1 | fixed; speculative decoding is the next axis (item 7.8) | decided | n/a |
 | Context length (KV cache read per token) | 8K | 2K, 8K, 32K | my choice | n/a |
 | Device preset | each is run | phone, drone, car | placeholders (section 2.1) | uncalibrated |
-| Die point and fill | per preset | the three die points; fill 1.0 and 0.5 | my assumption | uncalibrated |
+| Die point and fill | per preset; K3 on the car: TLC, full (proposed) | the three die points; fill 1.0 and 0.5 | my assumption | uncalibrated |
 | `tR` (pSLC) | per die point | 3, 10, 20, 40 µs, plus 80 µs as a stress point | my assumption | uncalibrated |
 | `tR` distribution | lognormal, CV 0.2 | CV 0, 0.2, 0.5 | none published; as D5 | uncalibrated, assumption |
 | Latches per plane for sensed pages | 3 | 1, 2, 3, 5 | my assumption: pSLC frees latches that TLC reads need | uncalibrated |
@@ -329,6 +388,9 @@ HBF stacks beside an accelerator, not edge flash. Sources are to be found and ci
 The thresholds were accepted as proposed on 2026-12-12 (item 7.1). The 3×, 15%, 5%, 25% and 2%
 figures are my choice, not taken from any paper.
 
+The criteria judge the 1T K2 model. K2-phone and K3 runs are reported beside them, not judged
+(proposed, section 7).
+
 **Validity gates.** All must pass before any sweep result is trusted:
 
 1. Transfer baseline with `tR` = 0, prefetch off, stream-through and the interface as fast as
@@ -351,8 +413,7 @@ figures are my choice, not taken from any paper.
 
 - **S1 (A: sensing sets the time, and it pays off).** At each preset's baseline, the expert part
   is within 15% of the formula (`ρ <= 1.15`), and computing in flash gives at least 3× the tokens
-  per second of the transfer baseline in its best case. The baselines run the 1T model; K2-phone
-  runs are reported, not judged by S1 (proposed, section 7).
+  per second of the transfer baseline in its best case.
 - **S2 (B: layout).** With L1, `η <= 1.05` at every routing popularity in the sweep, and L1 is
   faster than both L2 and L3 at each preset's baseline.
 - **S3 (C: ECC is cheap where the decoders keep up).** With compute-then-correct, `σ_ecc <= 1.05`
@@ -383,14 +444,15 @@ adjusted after the fact.
 **In:**
 
 - Decode only, batch 1, one device, and the three presets. The 1T K2 model runs on every preset,
-  and K2-phone also runs on the phone.
+  K2-phone also runs on the phone, and Kimi K3 also runs on the car, under placement P1.
 - An event-driven simulator of the planes (sensing, latches, datapath, the cap on concurrent
   sensing), the flash I/O and controller, the decoders, and the main chip's DRAM-bound part.
 - The three layouts, with synthetic routing popularity, uniform and Zipf-like.
 - ECC with a hard-decision BCH-class code: syndromes, decoder queueing and latency, corrections,
   latch holding, the uncorrectable fallback, and the three variants.
 - Bit errors: injection, tracking to the weight and bit, clustering, and the numerical check.
-- KV-cache and weight reads charged against DRAM bandwidth.
+- KV-cache and weight reads charged against DRAM bandwidth, and for K3 the KDA state's reads and
+  writes.
 - The transfer baseline, the no-ECC bound, and the all-in-DRAM reference.
 - Per-token latency distribution (p50 and p99), for drones and cars.
 - Event counts per token: pages sensed, MAC operations, DRAM bytes, flash I/O bytes, decodes.
@@ -408,6 +470,8 @@ adjusted after the fact.
 - **Area, cost and power** of the datapath and decoders.
 - **Attention projections or the LM head in flash** (placement P2). Decided after the
   version-one results.
+- **K3's KDA layers on the flash side** (placement P3), unless approved (section 7).
+- **K3's vision encoder.** Text decode only.
 - **Prefill, batches above 1, speculative decoding and request scheduling.** Speculative decoding
   is the next sweep axis: checking `k` draft tokens senses the union of their experts once and
   uses each sensed page `k` times.
@@ -458,6 +522,10 @@ RBER 1e-6 or 1e-5), the stalls fit in the datapath's 10 µs of slack per page, a
 two variants to be within 2%. Judged at the baselines only, X1 would likely trigger. X1 stays as
 written until the approval says otherwise.
 
+**Kimi K3 (requested on 2026-12-12).** After these answers, the user asked in the same chat to
+add Kimi K3 as the second model for the car and robot presets; the phone keeps K2 and K2-phone.
+K3 is in sections 2.1 to 2.3 and 3, checked against its published config.
+
 **Still open**, to settle at approval:
 
 - **The plan itself.** The answers settle the questions above; the draft mark comes off when the
@@ -465,11 +533,17 @@ written until the approval says otherwise.
 - **Real parts for the presets.** The first part of the old question 5, which real phone, drone
   and car parts anchor the numbers in section 2.1, was not answered.
 - **K2-phone's depth.** 15 layers is my proposal (section 2.2).
-- **K2-phone and S1.** Proposed: K2-phone runs are reported, not judged by S1. By my estimate it
-  beats the transfer baseline by only about 2× on two dies, and by about 3.8× on four dies at
-  half fill (section 1; `docs/notes.md`).
-- **The shared expert in BF16, as released,** as a sweep point (section 2.2).
+- **K2-phone, K3 and the criteria.** Proposed: the criteria judge the 1T K2 model, and K2-phone
+  and K3 runs are reported (section 4). By my estimate K2-phone beats the transfer baseline by
+  only about 2× on two dies (3.8× on four at half fill), and K3 under P1 spends about half its
+  token time or more on DRAM (section 1; `docs/notes.md`).
+- **The shared experts in BF16, as released,** as a sweep point (section 2.2).
 - **Where X1 is judged:** at every grid point, as written, or at each preset's baseline.
+- **A robot preset.** The K3 request named car and robot presets; the plan has phone, drone and
+  car. K3 runs on the car only until a robot preset and its figures are defined.
+- **K3's fill on the car.** Proposed: full fill, 32 TLC dies, the least silicon; half fill, 64
+  dies, as a sweep point.
+- **Placement P3 for K3:** in version one, or decided after the results like P2 (section 2.3).
 
 ## 8. Revisions
 
@@ -503,3 +577,17 @@ written until the approval says otherwise.
   X1 points to the note in section 7. Placement P2, LDPC, speculative decoding and measured
   routing are listed as later work.
 - The draft mark stays until the plan is approved.
+
+### 2026-12-12: Kimi K3 added
+
+- Section 2.2: K3 is the car's second model, checked against its published config, model card
+  and model code; its formats are stated beside K2's.
+- Section 2.1: a column of models per preset; K3 on the car at full fill (proposed). There is no
+  robot preset yet.
+- Sections 2.3 to 2.7: K3 under P1; placement P3 is described; the datapath takes MXFP4; K3's
+  MoE layer sends two input vectors; rules 1 and 2 cover SiTU-GLU's up outputs and MXFP4's
+  scales.
+- Sections 1, 3, 4 and 5: an expected result for K3; new rows for K3's format and the placement;
+  the criteria judge the 1T K2 model, with K2-phone and K3 reported (proposed); P3 and K3's
+  vision encoder are out of version one.
+- Section 7: the request, three more open items, and the item on the criteria widened to K3.

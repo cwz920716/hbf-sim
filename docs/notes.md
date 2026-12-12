@@ -9,6 +9,131 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-12: Kimi K3 added for the car
+
+### State at end of session
+
+- Branch `ccr-d216175d-49nuf7`. Documentation only; no code.
+- After the answers were applied (commit 3d70b6d), the user wrote "改完后加 K3" in the same
+  chat: add K3 once those edits were done. The message it answered proposed K3 as the second
+  model for the car and robot presets. The relayed note added that the phone keeps K2 and
+  K2-phone, and asked to check K3 against the official repository and its config first.
+- K3 was checked against `config.json`, the model card, `modeling_kimi_linear.py` and the
+  weight-file metadata of `moonshotai/Kimi-K3` on Hugging Face (revision 0352df4, last modified
+  2026-12-01). The GitHub repository `MoonshotAI/Kimi-K3` was not read: attaching it to this
+  session was refused.
+- K3 is on the car only. The plan has no robot preset, and none was invented (plan section 7).
+- Phase 1: **the plan is still a draft, waiting for approval.** Phase 2: not started.
+
+### Decisions
+
+| # | Decision | Why | Status |
+| --- | --- | --- | --- |
+| D33 | Kimi K3 is the car's second model. The phone keeps K2 and K2-phone; the drone runs K2 only | The user's request. K3's DRAM-resident weights alone are 43 GB at INT8, over the drone's 32 GB | requested; the drone's exclusion proposed |
+| D34 | K3's routed experts in MXFP4 as released (4.25 bits); its shared experts in MXFP4 too; DRAM-resident weights INT8; activations BF16 | Matches D31's choices for K2. The release keeps everything but the routed experts in BF16; the DRAM-resident part alone would then be 87 GB | proposed |
+| D35 | K3 under placement P1 in version one: experts in flash; KDA, gated MLA, latent projections, routers, layer-0 FFN and LM head in DRAM, with the KDA state and the KV cache | The same division as K2's; one round trip per MoE layer, 92 per token | proposed |
+| D36 | K3 on the car at full fill (32 TLC dies), with half fill (64 dies) as a sweep point | Full fill is the least silicon, about 4.4 TB of TLC; half fill would need about 8.8 TB | proposed |
+| D37 | The criteria judge the 1T K2 model; K2-phone and K3 runs are reported, not judged. Replaces D32 | The criteria were set for K2. K3 under P1 spends 46% (full fill) to 62% (half fill) of its token time on DRAM, around X2's line | proposed |
+| D38 | Placement P3 for K3 (KDA layers, routers, latent projections and layer-0 FFN on the flash side; 24 round trips) is described, not in version one unless approved | It needs a KDA datapath and 217 to 434 MB of writable state beside the flash, and pays only with spare sensing and 4-bit weights (estimate below) | proposed |
+
+### Kimi K3, checked against the published config
+
+| Field | Value | The survey's figure |
+| --- | --- | --- |
+| Model card | 2.8T parameters, 104B activated; MXFP4 weights and MXFP8 activations from quantization-aware training; MoonViT-V2 vision encoder, 401M | 2.8T, about 104B active: matches |
+| `num_hidden_layers`, `first_k_dense_replace` | 93, 1 | 93 layers, 1 dense: matches |
+| `linear_attn_config` | 69 KDA layers; 24 full-attention layers, every fourth plus the last; KDA with 96 heads of 128, short convolution of 4, full-rank output gate | 69 KDA plus 24 gated MLA: matches |
+| `hidden_size`, `routed_expert_hidden_size` | 7,168, 3,584 | "7,168 compressed to 3,584 before the experts": matches, for the routed experts only |
+| `num_experts`, `num_experts_per_token`, `num_shared_experts` | 896, 16, 2 | matches |
+| `moe_intermediate_size` | 3,072; the two shared experts are one MLP of 6,144 on the full 7,168 | not given |
+| `intermediate_size` (layer-0 dense FFN) | 33,792 | not given |
+| MLA: `num_attention_heads`, `q_lora_rank`, `kv_lora_rank`, head dimensions | 96, 1,536, 512; 128 + 64 for queries and keys, 128 for values; `mla_use_nope`, so no rotary encoding; an output gate | "gated MLA": matches |
+| `hidden_act` | `situ`: SiTU-GLU, β = 4, with a soft clip of 25 on the up output | not given |
+| `attn_res_block_size` | 12 (Attention Residuals) | not given |
+| Router | sigmoid scores, `noaux_tc`, renormalized, scaling factor 1.0 | not given |
+| `vocab_size`, `tie_word_embeddings`, `max_position_embeddings` | 163,840, false, 1,048,576 | not given |
+| `quantization_config` | compressed-tensors, `mxfp4-pack-quantized`: 4-bit floats in groups of 32 with 8-bit (`uint8`) scales | "4 bits": matches |
+
+- The `ignore` list holds attention (`self_attn`, which covers KDA and MLA), the shared experts,
+  the dense MLP, the LM head, the vision tower and the projector. The weight metadata agrees:
+  Hugging Face lists 2,722.74B parameters stored as U8, exactly the routed experts' 92 × 896 ×
+  33.03M, and 57.18B in BF16. So the latent projections, which the list does not name, are BF16
+  too.
+- The KDA state's precision is not in the config: the code takes it from the attention kernel.
+  It is 217 MB at BF16, as the survey says, and 434 MB at FP32.
+
+Derived (my arithmetic from the config and the model code):
+
+| Quantity | Value |
+| --- | --- |
+| Routed expert | 3 × 3,584 × 3,072 = 33.0M parameters; 82,432 of them, 2,722.7B |
+| Shared experts | 132M per MoE layer, 12.2B in all |
+| KDA attention | 443.7M per layer, 30.6B over 69 layers |
+| Gated MLA attention | 232.2M per layer, 5.6B over 24 layers |
+| Latent projections, routers | 4.7B, 0.6B |
+| Layer-0 dense FFN, embedding, LM head | 0.73B, 1.17B, 1.17B |
+| Total | 2,780B with the vision encoder; Hugging Face lists 2,779.9B |
+| Active per token | 104.2B, against the card's 104B |
+| Experts in flash, MXFP4, shared experts included | 1,453 GB of pSLC: 4.4 TB of TLC or 5.8 TB of QLC silicon. The routed experts alone at 4.0 bits: 1.36 TB, the survey's "about 1.4 TB" |
+| Expert bytes active per token | 32.3 GB; `f_active` 2.22% (the shared MLP counts as 4 experts) |
+| DRAM-resident weights at INT8 | 43.4 GB: KDA 30.6, MLA 5.6, latent projections 4.7, LM head 1.2, layer-0 FFN 0.7, routers 0.6 |
+| KDA state | 69 × 96 heads × 128 × 128: 217 MB at BF16, 434 MB at FP32; plus 15 MB of convolution state |
+| MLA KV cache | 24 × 576 × 2 B = 27.6 KB per token of context: 0.23 GB at 8K, 29 GB at 1M |
+| Round trips per token | 92 under P1, one per MoE layer; 24 under P3, one per gated MLA layer. Both match the survey |
+
+### Back-of-envelope (my estimates, not sourced)
+
+**K3 on the car** (TLC die point, 250 GB/s DRAM, 14 GB/s interface, 8K context, 50 µs per round
+trip; the transfer baseline in its best case):
+
+| Placement, dies (fill) | Flash part | DRAM part | I/O | Token time | Transfer baseline | Ratio | DRAM share |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| P1, 32 (full) | 205 ms | 176 ms | 4.6 ms | 386 ms (2.6 tokens/s) | 2.31 s | 6.0× | 46% |
+| P1, 64 (half) | 103 ms | 176 ms | 4.6 ms | 284 ms (3.5 tokens/s) | 2.31 s | 8.1× | 62% |
+
+**P3**, with the 36.7B moved parameters in three formats (main chip: 6.8 GB of MLA and LM-head
+weights plus the KV cache; 24 round trips, 1.2 ms):
+
+| Moved weights, dies (fill) | Flash part | DRAM part | Token time | Against P1 at the same fill |
+| --- | --- | --- | --- | --- |
+| 4.25-bit, 32 (full) | 329 ms | 28 ms | 358 ms | 1.08× faster |
+| 4.25-bit, 64 (half) | 165 ms | 28 ms | 194 ms (5.2 tokens/s) | 1.46× faster |
+| INT8, 32 (full) | 438 ms | 28 ms | 467 ms | 1.21× slower |
+| INT8, 64 (half) | 219 ms | 28 ms | 248 ms | 1.15× faster |
+| BF16, 32 (full) | 671 ms | 28 ms | 701 ms | 1.82× slower |
+| BF16, 64 (half) | 336 ms | 28 ms | 365 ms | 1.29× slower |
+
+- Under P1 the DRAM part is about half the token time or more, mostly the KDA weights (30.6 GB
+  at INT8). Judged like K2, K3 would sit on X2's line: 46% at full fill, 62% at half.
+- The round trips cost little at the plan's 50 µs each: 4.6 ms for 92 against 1.2 ms for 24.
+  They would matter over a slower link: at 1 ms per round trip, 92 against 24 ms.
+- What P3 really changes is who reads about 37B always-active parameters: DRAM at 250 GB/s, or
+  the planes. It pays where the planes have time to spare (half fill) and the moved weights are
+  small (4-bit, which K3 was not trained for). These P3 figures leave out the KDA recurrence and
+  its state traffic, so they flatter P3.
+- With stream-through, the transfer baseline would need about 84 GB/s to match P1 at full fill.
+  Through DRAM it cannot match it: DRAM alone then takes 435 ms.
+- A car whose DRAM held all of K3 (about 1.5 TB) would take about 305 ms.
+
+### Open questions (to resolve at approval)
+
+See `docs/plan.md` section 7, "Still open", which adds a robot preset, K3's fill on the car, and
+placement P3 for K3, and widens the item on the criteria to K3.
+
+### Discrepancies to keep in view
+
+- The survey's K3 figures check out. One detail it leaves out: only the routed experts are
+  latent. The shared experts take the full 7,168-wide input, so each K3 MoE layer sends the
+  planes two input vectors.
+- The GitHub repository was not read. It may hold details, such as a technical report, that the
+  Hugging Face repository lacks.
+- K3's DRAM-resident weights in BF16, as released, would be 87 GB, more than the car's 64 GB;
+  INT8 brings them to 43 GB.
+- At K3's full 1M context, the MLA KV cache alone is 29 GB; the plan's context sweep stops at
+  32K (0.9 GB).
+
+---
+
 ## 2026-12-12: Answers applied, K2 shape checked
 
 ### State at end of session
@@ -40,7 +165,7 @@ open questions settled it, while the plan as a whole still awaits approval.
 | D29 | Hard-decision BCH-class code; on a read failure, sense again, then the controller; LDPC in version two | Answer 7 | answered |
 | D30 | Batch 1 only; speculative decoding is the next sweep axis | Answer 8 | answered |
 | D31 | Routed experts INT4 as in K2 Thinking: symmetric, groups of 32, with a 16-bit scale assumed (4.5 bits). The plan departs from the release in two places: the shared expert is INT4 and DRAM-resident weights are INT8, where the release keeps both in BF16. The shared expert in BF16 is proposed as a sweep point | The config shows that the release quantizes only the routed experts. Replaces D12 | proposed |
-| D32 | S1 judges the 1T model at each preset's baseline; K2-phone runs are reported, not judged | S1's 3× was set for the 1T baselines; K2-phone on two dies is expected at about 2.2× (estimate below) | proposed |
+| D32 | S1 judges the 1T model at each preset's baseline; K2-phone runs are reported, not judged | S1's 3× was set for the 1T baselines; K2-phone on two dies is expected at about 2.2× (estimate below) | superseded by D37 (2026-12-12) |
 
 ### Kimi K2 shape, checked against the published config
 
