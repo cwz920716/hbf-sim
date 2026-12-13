@@ -9,6 +9,269 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-13: Phase 2 started: simulator version one
+
+### State at end of session
+
+- Branch `ccr-d216175d-49nuf7`. The user's go-ahead, "开始写模拟器" ("start writing the
+  simulator"), was relayed from their other chat on 2026-12-12. On 2026-12-13 a second relay
+  asked to finish the work: write these notes, update the plan's status, commit, push and report.
+- Phase 2, version one, is written:
+  - the `hbf_sim` package: the event model of the planes, latches, datapath, decoders and vector
+    I/O; the main chip's DRAM part; the transfer baseline; the closed forms; the numerical check;
+  - TOML configs for the presets, die points and eight sweeps;
+  - a command line (`python -m hbf_sim run | sweep | criteria | plot | numerics`), the plots, a
+    criteria report and a CI workflow.
+  `README.md` says how to run it.
+- Tests: 87 pass in about 6 s, gates 1 to 6 included.
+- Results, all uncalibrated: `results/*.csv` (1,908 runs, about 4 minutes on 4 cores),
+  `results/criteria.md` and `results/plots/*.png`.
+- Verdict under plan section 4:
+  - S1 holds.
+  - S2 holds on the mean per layer and fails at the car on the busiest layer (finding 6).
+  - S3 and S4 fail as worded, so the claim is refuted as worded.
+  - X3 triggers. X1, X2 and X4 do not; X1 would trigger if judged at the baselines only.
+  - Several readings need the user (questions at the end).
+
+### Decisions
+
+| # | Decision | Why | Status |
+| --- | --- | --- | --- |
+| D40 | Version one follows plan section 6: Python 3.11 or later, the standard-library `heapq` event queue, NumPy sampling and a seeded RNG; TOML configs; CSV results; matplotlib plots; GitHub Actions | the plan, item 7.2 | done |
+| D41 | Open items run at the plan's proposed values, marked as placeholders in the configs and in every result row (`hbf_sim/placeholders.py`): preset figures as in plan section 2.1; K2-phone with 15 layers; the criteria judge only the 1T K2; shared experts in the routed format, with BF16 a sweep point; K3 at full fill, with half fill a sweep point; no robot preset; P3 not modeled; X1 judged both ways | the relayed note: use the plan's placeholder values and mark them | placeholder |
+| D42 | New values that the plan's tables do not give, listed below | the simulator needs them | proposed, uncalibrated |
+| D43 | L1 deals pages, not rows. Each expert's slice of each phase starts on a page boundary, and every plane gets K or K+1 pages of it. Which planes get the extra page rotates by expert ID and is fixed at install | dealing whole rows to planes wasted sensing: ρ was 1.14 at the car | design choice, version one |
+| D44 | ECC variants: `none`; `inorder`, with syndromes from the datapath's stream (the plan's in-order design, used for X1 and S4); `inorder_early`, with a separate check engine (in-order's best case); `cfirst` (compute, then correct); `through` (corrections pushed through SiLU) | the plan's comparison, plus in-order's best case, so that X1 can be read against both | design choice, version one |
+| D45 | Readings the criteria need, listed in `results/criteria.md` (each defined in the second list below) | the plan leaves them open | proposed, for the user to confirm |
+| D46 | Separate random streams for `tR`, bit errors, the fallback and routing (common random numbers) | runs with ECC on and off then differ only by ECC | done |
+
+New values (D42), all uncalibrated:
+
+| Key | Value |
+| --- | --- |
+| `main_chip_ops` | main-chip peak of 40, 100 and 250 TOPS (phone, drone, car), for the compute roofline |
+| `embed_read` | 60 µs to read one embedding row from ordinary flash |
+| `l2_partial_bytes` | 4 B (FP32) per partial sum in L2 |
+| `inorder_syndrome` | in-order checking computes syndromes in the datapath's stream; `inorder_early` is its best case |
+| `fallback` | a page with an uncorrectable codeword is sensed once more, and the controller corrects the whole page in 50 µs |
+| `fixup_pages` | under `through`, down pages computed before a late correction to `h` are sensed and computed again, error-free. No run needed one |
+| `kda_state` | K3's KDA state is BF16, read and written once per token in each KDA layer; FP32 is a sweep point |
+| `transfer_slots` | in the transfer baseline a read holds one of `Q` slots while it senses, then waits in the die for the interface |
+
+Readings (D45):
+
+- **S1.** The transfer baseline "in its best case" is its fastest run at the preset's own
+  interface. It is taken over prefetch depth, `Q` and stream-through, with routing known a layer
+  ahead.
+- **S2.** η is judged on its mean per layer. The busiest of 120 layers is reported beside it.
+- **σ_ecc** is the expert part with ECC over the same run without ECC.
+- **κ** counts decoder time only, as the plan defines it.
+- **X1** compares the expert part. It is judged as written (every grid point) and at the
+  baselines only.
+- **X4's closed form** is `f_active × T_sweep × max(1, κ, β_p)`.
+
+### Results (version one; uncalibrated)
+
+Baseline, 1T K2, whole tokens (20 on the phone, 40 on the drone and the car).
+The vector I/O adds 0.7 ms per token at every preset.
+
+| Preset | Dies | W | Token | Tokens/s | DRAM part | Flash part | ρ | η mean | κ | Transfer baseline | Gain | All in DRAM | Estimate (plan) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Phone | 9 QLC | 252 | 430 ms | 2.33 | 113 ms (26%) | 316 ms | 1.044 | 1.011 | 0.04 | 3,364 ms | 7.8× | 291 ms | 418 ms |
+| Drone | 13 TLC | 175 | 307 ms | 3.26 | 85 ms (28%) | 221 ms | 1.058 | 1.017 | 0.39 | 1,926 ms | 6.3× | 219 ms | 297 ms |
+| Car | 25 TLC, half fill | 91 | 153 ms | 6.52 | 34 ms (22%) | 119 ms | 1.091 | 1.036 | 0.39 | 962 ms | 6.3× | 87 ms | 146 ms |
+
+- **Latency spread.** p99 is within 0.3% of p50: 307.6 against 306.9 ms on the drone, and 153.8
+  against 153.4 ms on the car.
+- **Event counts per token on the phone:**
+  - 826k pages sensed;
+  - 111k decodes;
+  - 23.8G weights through the MAC arrays;
+  - 8.5 GB read from DRAM;
+  - 6.1 MB over the flash I/O.
+
+Reported, not judged:
+
+| Model | Dies | Token | Flash part | DRAM share | ρ | Gain over the transfer baseline | Estimate (plan) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| K2-phone on the phone, full fill | 2 QLC | 366 ms | 322 ms | 12% | 1.015 | 2.2× | 362 ms, about 2× |
+| K2-phone, half fill | 4 QLC | 206 ms | 162 ms | 21% | 1.023 | 3.9× | 3.8× |
+| K3 on the car, full fill | 32 TLC | 402 ms | 224 ms | 44% | 1.092 | 5.8× | 0.39 s, 6× |
+| K3, half fill | 64 TLC | 294 ms | 116 ms | 60% | 1.132 | 7.9× | DRAM share 62% |
+
+K3's KDA state in FP32 adds 0.4%.
+
+One change at a time from each preset's baseline, token time in ms. These runs sample 6 MoE
+layers per token, so their baseline row differs slightly from the table above.
+
+| Change | Phone | Drone | Car |
+| --- | --- | --- | --- |
+| Baseline | 429 | 306 | 153 |
+| Shared experts in BF16 | 517 | 369 | 180 |
+| INT4 groups of 128 (dies) | 436 (8) | 306 (12) | 154 (23) |
+| DRAM weights in INT4 | 383 | 272 | 139 |
+| Routing prediction | 429 | 306 | 153 |
+| Context 2K / 32K | 423 / 452 | 302 / 324 | 151 / 160 |
+| `tR` 3 / 10 / 40 / 80 µs | 162 / 272 / 743 / 1,371 | 175 / 197 / 526 / 964 | 84 / 95 / 270 / 504 |
+| `tR` CV 0 / 0.5 | 421 / 448 | 299 / 322 | 148 / 166 |
+| Latches 1 / 2 / 5 | 589 / 431 / 425 | 438 / 309 / 302 | 224 / 156 / 149 |
+| Half the planes may sense at once | 728 | 512 | 260 |
+| `β_p` 0.25 / 1 / 2 | 428 / 435 / 735 | 305 / 311 / 519 | 152 / 157 / 268 |
+| I/O latency 2 / 20 µs | 428 / 432 | 306 / 310 | 152 / 157 |
+
+Other die points and fills, token time in ms (dies in brackets):
+
+| Die point, fill | Phone | Drone | Car |
+| --- | --- | --- | --- |
+| QLC, 1 | baseline | 401 (9) | 350 (9) |
+| QLC, 0.5 | 283 (17) | 255 (17) | 204 (17) |
+| TLC, 1 | 334 (13) | baseline | 255 (13) |
+| TLC, 0.5 | 232 (25) | 204 (25) | baseline |
+| Read-optimized, 1 | 180 (17) | 158 (17) | 107 (17) |
+| Read-optimized, 0.5 | 148 (34) | 124 (34) | 73 (34) |
+
+Transfer baseline, 1T K2, token time in ms:
+
+| Interface | Phone | Drone | Car | K3 on the car |
+| --- | --- | --- | --- | --- |
+| The preset's (4, 7, 14 GB/s) | 3,364 | 1,926 | 962 | 2,314 |
+| 2× | 1,692 | 970 | 484 | 1,161 |
+| 4× | 856 | 493 | 245 | 584 |
+| The planes' summed bandwidth (44, 64, 123, 157 GB/s), through DRAM | 470 | 352 | 141 | 435 |
+| The same, stream-through | 416 | 294 | 143 | 382 |
+| Computing in flash, for comparison | 429 | 307 | 153 | 402 |
+
+`Q` at 4× changes nothing, and at 0.25× the baseline is 4 to 5 times slower. Without routing
+known a layer ahead, or with no prefetch, it is 8% slower on the phone and 13% slower for K3.
+
+ECC grid: 1,572 runs over five ECC variants (`none` the reference), RBER, decoders per die,
+`t_dec`, `β_p`, clustering, codeword size and `t`:
+
+- **Compute, then correct.**
+  - Where κ ≤ 0.5: σ_ecc is at most 1.025 at RBER 1e-4 and below.
+  - At RBER 1e-3: σ_ecc reaches 1.18 (car, 8 decoders, `t_dec` 0.5 µs), because about 9% of
+    pages need the fallback.
+  - Where κ ≥ 2: σ_ecc is within −5% to +6% of κ.
+  - With clustered errors (10× RBER on 10% of pages), σ_ecc stays at 1.009 or less at RBER
+    1e-5.
+- **Through SiLU.** No run needed a fix-up, because every correction landed before `h` left
+  the planes. It times within a few percent of compute-first.
+- **In order, syndromes from the stream.**
+  - At `β_p` 0.5 and RBER 1e-4 on the drone: 314 ms against 221 ms for compute-first with 8
+    decoders per die (+42%), and 333 against 299 ms with 4 (+11%).
+  - Its worst case against compute-first: +30% at RBER 1e-5, +54% at 1e-4, +103% at 1e-3
+    (`β_p` 0.5); up to +138% at `β_p` 1.
+- **In order, syndromes at sense end.** Up to 3.5% faster than compute-first at RBER 1e-5 and
+  1e-4, because compute-first holds its latches until the decodes end. At RBER 1e-3 it ranges
+  from 4% faster to 23% slower.
+- **At each preset's baseline,** all variants are within 0.6% of one another.
+- **Binding resource.** Sensing sets the time until κ passes about 1.
+  - At `t_dec` 2 µs, the decoders set it from RBER 1e-4 with up to 4 decoders per die, and at
+    1e-3 with 8.
+  - At `t_dec` 10 µs, they set it from RBER 1e-5 with up to 2 (phone) or 4 (drone, car).
+
+Gate 6 (`python -m hbf_sim numerics`), at RBER 1e-4 to 5e-3 for INT4 and MXFP4:
+
+- Computing on raw data and then correcting matches error-free weights within 2e-8 relative for
+  a matrix-vector product.
+- For the whole MLP it is within 9e-8, with corrections before or through SiLU.
+- Leaving the errors uncorrected gives errors of 5e-3 to 1e-1.
+- Every flipped scale bit was cleared before its scale was applied.
+
+### Findings that bear on the plan
+
+1. **Gate 3 at `β_p` = 1.** The plan's closed form is the busiest plane's page count × `tR`,
+   plus one page of arithmetic. It holds for `β_p` < 1. At `β_p` = 1 the datapath has no
+   slack, so the busiest planes of the two phases add: (busiest phase-A count + busiest phase-B
+   count) × `tR` + `t_mac`. The test uses that form; the plan's gate says `β_p` ≤ 1.
+2. **κ leaves out the uncorrectable fallback.** S3 fails only at RBER 1e-3. There `t` = 16
+   leaves about 9% of pages to be read again, and σ_ecc reaches 1.18 at κ = 0.3. At RBER 1e-4
+   and below, the worst σ_ecc with κ ≤ 0.5 is 1.025.
+3. **In-order checking is latency-bound, not throughput-bound.** Each codeword with errors stalls
+   its datapath for a whole decode. A page that takes the fallback stalls it for the extra sense
+   and the controller. So in-order's σ_ecc runs 40% to 104% above κ:
+   - at `t_dec` 10 µs with 8 decoders per die;
+   - with 2 KB codewords at RBER 1e-3.
+
+   It also runs up to 29% below κ where most pages take the fallback. It stops decoding a page at
+   the first uncorrectable codeword, while compute-first has already queued every codeword of the
+   page. A compute-first design that cancels a page's queued decodes on the first failure would
+   remove that difference; version one does not model it.
+
+   S4 therefore fails on in-order checking. Compute-first meets S4 at every point.
+4. **X1 depends on its reading.**
+   - As written, against in-order checking with syndromes from the stream, X1 does not trigger.
+   - Judged at the baselines only, it triggers: the variants differ by 0.1% or less.
+   - Against a separate check engine, computing first gains time only at RBER 1e-3, and only
+     some of it.
+
+   So if in-order checking can afford a second read path from the latches, computing first buys
+   little time, and its case rests on that hardware.
+5. **Faster sensing needs more decoders.** κ scales with 1/`tR`.
+   - At `tR` 3 µs the drone and the car (RBER 1e-5) reach κ = 2.6, and the expert part is
+     decoder-bound (ρ 2.9 and 3.0).
+   - The read-optimized die point (16 planes, 5 µs) sits at κ = 1.0 (ρ 1.2 to 1.3).
+6. **Page granularity sets L1's imbalance.** Every plane holds K or K+1 pages of each expert
+   slice, and which planes hold the extra page is fixed at install, so the chosen experts'
+   extras can pile up.
+   - η per layer averages 1.011 on the phone (W = 252) and 1.036 on the car (W = 91).
+   - The busiest of 120 layers reaches 1.074 on the car.
+   - Routing popularity does not change η.
+   - L1 is still the fastest layout. Against it, L2 with on-die sums is 1.02× (phone) to 1.20×
+     (car) slower, L2 without them 1.13× to 2.22×, and L3 2.05× to 3.82×.
+7. **Routing prediction adds nothing with 3 latches.** The shared expert's pages fill the
+   latches while the main chip works, as plan section 1 argued.
+8. **INT4 groups of 128 save 8% of flash but no time.** At full fill fewer dies hold the model
+   (phone 9 to 8, drone 13 to 12), so each plane senses about as much per token.
+9. **What interface would match computing in flash.** The transfer baseline matches it when the
+   interface carries the planes' summed sensing bandwidth (44, 64 and 123 GB/s, 9 to 11 times
+   the presets' interfaces) and streams through:
+   - phone: 416 ms against 429;
+   - drone: 294 ms against 307;
+   - car: 143 ms against 153.
+10. **X3 triggers on two parameters that have no source yet.**
+    - Latches: one latch per plane stops sensing and arithmetic from overlapping, which gives
+      ρ 1.57 to 1.74 and σ_ecc 1.07.
+    - `t_dec`: a 10 µs decoder (one in the controller) puts the drone and the car at κ = 1.9
+      and ρ 2.1 to 2.2.
+11. **Batch-1 token latency hardly varies.** Each token averages the spread of `tR` over 60
+    layers.
+
+### Questions for the user
+
+1. **Outcome.** By plan section 4 the claim is refuted as worded (S3 and S4), and X3 says to
+   write up and not go on to Phase 4. Two options:
+   - record that as the result;
+   - revise the plan as a new revision, for example counting the fallback in κ for S3 and judging
+     S4 on compute-first only. Section 4 rules out adjusting the plan after the fact, which is
+     why this would be a new revision.
+2. **X1** (open item):
+   - Is it judged at every grid point, where it does not trigger, or at the baselines only, where
+     it does?
+   - Which in-order design is it compared against: syndromes from the stream, which the plan's
+     estimates assumed, or a separate check engine?
+3. **S2's statistic.** The mean per layer, where S2 holds, or the busiest layer, where it fails
+   at the car?
+4. **Gate 3.** Is the per-phase closed form at `β_p` = 1 accepted?
+5. **Still open from plan section 7:**
+   - real parts for the presets;
+   - K2-phone's depth;
+   - whether the criteria judge K2-phone and K3;
+   - the shared experts in BF16;
+   - a robot preset;
+   - K3's fill;
+   - placement P3.
+6. **New values (D42), to confirm or source:**
+   - the main-chip TOPS;
+   - the 60 µs embedding read;
+   - the fallback model;
+   - the L2 partial-sum width;
+   - the KDA state traffic.
+7. **Next.** X3 says real figures for latches per plane and `t_dec` matter most. Can sources be
+   found for them? And should version two take up P3 or LDPC?
+
+---
+
 ## 2026-12-12: Plan approved
 
 ### State at end of session

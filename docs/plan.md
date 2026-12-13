@@ -3,7 +3,14 @@
 Status: **Approved on 2026-12-12.** The open questions were answered that day (section 7), the
 K2 shape was checked against its published config (section 2.2), and Kimi K3 was added as the
 car's second model, also checked against its published config. The items still open in section
-7 stay open. No simulator code has been written yet.
+7 stay open.
+
+Phase 2 started on 2026-12-12. Version one of the simulator is in `hbf_sim/`, and its first
+results are in `results/`. They are uncalibrated, and the open items run at placeholder values
+(section 6). Under section 4's rules the results refute the claim as worded, because S3 and S4
+fail, and stop condition X3 triggers. `docs/notes.md` (2026-12-13) gives the numbers, the
+findings and the questions they raise. Neither the criteria nor the parameters were changed
+(section 8).
 
 Revised 2026-12-11: the plan now centers on computing in flash. The question of the 2026-11-10
 draft, hiding HBF read latency with prefetch, survives only as the transfer baseline (section
@@ -479,16 +486,16 @@ adjusted after the fact.
 - **Real flash measurements.** Optional in Phase 4 only.
 - **FTL and garbage collection.**
 
-## 6. Deliverables of Phase 2 (not started)
+## 6. Deliverables of Phase 2 (version one written, 2026-12-13)
 
-| Item | Form |
-| --- | --- |
-| Simulator core | Python 3 package with no simulation framework (item 7.2): standard-library event queue (`heapq`), NumPy for sampling, seeded RNG |
-| Config | one YAML or TOML file per sweep, and one per preset and die point; every device value tagged `uncalibrated` |
-| Tests | `pytest` for gates 1 to 6 and the limiting cases |
-| Sweeps | scripts that write CSV results |
-| Plots | matplotlib: tokens per second against `T_sweep` for each preset, with the transfer baseline; `η` and time per layout against routing popularity; `σ_ecc` against RBER and decoders per die, for each ECC variant; a map of the binding resource (sensing, DRAM, I/O, decoders) |
-| CI | GitHub Actions: tests, plus a reduced sweep on every push |
+| Item | Form | Version one |
+| --- | --- | --- |
+| Simulator core | Python 3 package with no simulation framework (item 7.2): standard-library event queue (`heapq`), NumPy for sampling, seeded RNG | `hbf_sim/` |
+| Config | one YAML or TOML file per sweep, and one per preset and die point; every device value tagged `uncalibrated` | `configs/` (TOML). Open items are marked as placeholders there and in every result row (`hbf_sim/placeholders.py`) |
+| Tests | `pytest` for gates 1 to 6 and the limiting cases | `tests/`: 87 tests pass |
+| Sweeps | scripts that write CSV results | `configs/sweeps/` (eight sweeps) and `python -m hbf_sim sweep`. Results are in `results/*.csv` (1,908 runs), and the criteria report is `results/criteria.md` |
+| Plots | matplotlib: tokens per second against `T_sweep` for each preset, with the transfer baseline; `η` and time per layout against routing popularity; `σ_ecc` against RBER and decoders per die, for each ECC variant; a map of the binding resource (sensing, DRAM, I/O, decoders) | `results/plots/`, plus `σ_ecc` against `κ`. The binding-resource map covers the ECC grid |
+| CI | GitHub Actions: tests, plus a reduced sweep on every push | `.github/workflows/ci.yml` |
 
 ## 7. Decisions on the open questions
 
@@ -595,3 +602,16 @@ K3 is in sections 2.1 to 2.3 and 3, checked against its published config.
 - The items in section 7's "Still open" list stay open. No robot preset is added: none has
   figures yet.
 - No simulator code has been written.
+
+### 2026-12-13: Phase 2 version one
+
+- The status line and section 6 now say where version one and its results are.
+- Nothing else in the plan changed. Section 4 says the plan is not adjusted after the fact, so
+  the criteria, thresholds and parameters stand as approved. The version-one results raise the
+  following points against the plan's own wording. They are recorded in `docs/notes.md`
+  (2026-12-13) and left for the user to decide:
+  - Gate 3's closed form needs both phases' busiest planes at `β_p` = 1.
+  - `κ` leaves out the uncorrectable fallback, which is where S3 fails.
+  - In-order checking is latency-bound, which is where S4 fails.
+  - S2 does not name a statistic over layers.
+  - X1 depends on which in-order design it is compared against and on where it is judged.

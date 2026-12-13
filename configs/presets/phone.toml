@@ -1,0 +1,27 @@
+# Phone preset (plan section 2.1). Every figure is a placeholder: which real phone part
+# anchors them is an open item of plan section 7.
+name = "phone"
+status = "uncalibrated"
+placeholder = "preset_parts"
+
+[values]
+dram_bw_GBps = 75
+dram_GB = 16
+ext_iface_GBps = 4
+main_chip_TOPS = 40      # new in Phase 2: not in the plan's tables
+rber = 1e-6
+die_point = "qlc"
+
+# Models this preset runs, and the fill of each plane (plan section 2.1).
+[models.k2]
+fill = 1.0
+[models.k2-phone]
+fill = 1.0               # two QLC dies; K2-phone's depth is itself a placeholder
+
+[tags]
+dram_bw_GBps = "uncalibrated, placeholder (preset_parts)"
+dram_GB = "uncalibrated, placeholder (preset_parts)"
+ext_iface_GBps = "uncalibrated, placeholder (preset_parts)"
+main_chip_TOPS = "uncalibrated, new assumption (main_chip_ops)"
+rber = "uncalibrated"
+die_point = "uncalibrated"

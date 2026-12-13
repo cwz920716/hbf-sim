@@ -1,0 +1,36 @@
+# X3: do S1 or S3 flip across the least-supported parameters (latches per plane,
+# decoders per die, t_dec)? One at a time around each preset's baseline, at three RBERs
+# so that S3 has points with kappa <= 0.5; "none" is the reference for sigma_ecc.
+name = "x3"
+tokens = 1
+moe_layers = 6
+transfer = true
+bases = [
+  { preset = "phone", model = "k2" },
+  { preset = "drone", model = "k2" },
+  { preset = "car", model = "k2" },
+]
+
+[[grid]]
+latches = [1, 2, 3, 5]
+ecc_variant = ["none"]
+
+[[grid]]
+latches = [1, 2, 3, 5]
+ecc_variant = ["cfirst"]
+rber = [1e-6, 1e-5, 1e-4]
+
+[[grid]]
+decoders = [1, 2, 4, 8]
+ecc_variant = ["cfirst"]
+rber = [1e-6, 1e-5, 1e-4]
+
+[[grid]]
+t_dec_us = [0.5, 2.0, 10.0]
+ecc_variant = ["cfirst"]
+rber = [1e-6, 1e-5, 1e-4]
+
+[reduced]
+moe_layers = 1
+bases = [{ preset = "car", model = "k2" }]
+grid = [{ latches = [2, 3], ecc_variant = ["none", "cfirst"] }]

@@ -1,0 +1,41 @@
+# ECC grid (plan sections 2.7 and 2.8): RBER, decoders per die, decode time and the
+# datapath ratio, for each ECC variant. Feeds S3, S4, X1 and X4. "none" is the
+# reference: with common random numbers it does not depend on the ECC parameters.
+name = "ecc"
+tokens = 1
+moe_layers = 4
+bases = [
+  { preset = "phone", model = "k2" },
+  { preset = "drone", model = "k2" },
+  { preset = "car", model = "k2" },
+]
+
+[[grid]]
+ecc_variant = ["inorder", "inorder_early", "cfirst", "through"]
+rber = [1e-7, 1e-6, 1e-5, 1e-4, 1e-3]
+decoders = [1, 2, 4, 8]
+t_dec_us = [0.5, 2.0, 10.0]
+beta_p = [0.5, 1.0]
+
+[[grid]]
+ecc_variant = ["none"]
+beta_p = [0.5, 1.0]
+
+[[grid]]
+ecc_variant = ["inorder", "cfirst"]
+clustered = [true]
+rber = [1e-6, 1e-5, 1e-4]
+
+[[grid]]
+ecc_variant = ["inorder", "cfirst"]
+codeword_bytes = [512, 1024, 2048]
+t = [8, 16, 32]
+rber = [1e-4, 1e-3]
+
+[reduced]
+moe_layers = 1
+bases = [{ preset = "drone", model = "k2" }]
+grid = [
+  { ecc_variant = ["inorder", "cfirst"], rber = [1e-5, 1e-4] },
+  { ecc_variant = ["none"] },
+]

@@ -1,0 +1,58 @@
+# Baselines of plan section 3 for everything that is not a device preset or die point.
+# Device-side values are tagged uncalibrated; design variables are tagged design.
+status = "uncalibrated"
+
+[values]
+placement = "P1"           # P3 for K3 is an open item and is not modeled (placeholder p3)
+shared_format = "routed"   # the routed experts' 4-bit format; "bf16" is a sweep point (placeholder shared_format)
+dram_format_bytes = 1.0    # INT8 for weights kept in DRAM
+context = 8192             # tokens of context: KV cache read per token
+kda_state_bytes = 2        # K3's KDA state in BF16; 4 for FP32
+tR_cv = 0.2                # lognormal spread of tR
+latches = 3                # latches per plane for sensed pages
+sense_cap = 1.0            # fraction of a die's planes that may sense at once (1.0 = all)
+beta_p = 0.5               # t_mac(page) / tR
+io_GBps = 8.0              # flash I/O for vectors, in total
+io_lat_us = 5.0            # latency per transfer
+layout = "L1"              # L1 | L2 | L3
+l2_on_die_sums = true      # L2 only: each die adds up its planes' partial sums first
+l2_partial_bytes = 4       # L2 only: width of a partial sum (new assumption)
+routing = "uniform"        # uniform | zipf
+zipf_s = 0.0               # Zipf-like exponent when routing = "zipf"
+routing_prediction = false # sense routed pages before routing arrives (best case)
+clustered = false          # 10x RBER on 10% of pages
+ecc_variant = "cfirst"     # none | inorder | inorder_early | cfirst | through
+codeword_bytes = 1024
+t = 16                     # bit errors a codeword can correct
+decoders = 2               # per die; 0 means unlimited
+t_dec_us = 2.0
+t_ctrl_us = 50.0           # uncorrectable fallback: the controller's time after one more sense
+embed_read_us = 60.0       # one embedding row from ordinary flash (new assumption)
+xfer_q_scale = 1.0         # transfer baseline: Q as a multiple of ceil(B * tR / page)
+xfer_prefetch = 1          # transfer baseline: prefetch depth d
+xfer_routing_ahead = 1     # transfer baseline: routing known this many layers ahead (0 or 1)
+xfer_stream_through = false
+xfer_iface = "1x"          # transfer baseline interface: "Nx" the preset's, "planes", or GB/s
+seed = 1
+
+[tags]
+context = "design"
+kda_state_bytes = "uncalibrated, new assumption (kda_state)"
+tR_cv = "uncalibrated, assumption (D5)"
+latches = "uncalibrated"
+sense_cap = "uncalibrated"
+beta_p = "design"
+io_GBps = "uncalibrated"
+io_lat_us = "uncalibrated"
+layout = "design"
+l2_partial_bytes = "uncalibrated, new assumption (l2_partial_bytes)"
+routing = "uncalibrated, synthetic (D28)"
+clustered = "uncalibrated, assumption"
+ecc_variant = "design"
+codeword_bytes = "uncalibrated"
+t = "uncalibrated"
+decoders = "uncalibrated"
+t_dec_us = "uncalibrated"
+t_ctrl_us = "uncalibrated"
+embed_read_us = "uncalibrated, new assumption (embed_read)"
+xfer_q_scale = "uncalibrated, assumption (D4)"

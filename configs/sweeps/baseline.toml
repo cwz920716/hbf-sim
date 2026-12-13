@@ -1,0 +1,20 @@
+# Each preset's baseline for each model it runs (plan section 2.1), with the transfer
+# baseline in its best case and the all-in-DRAM reference. Whole tokens, so that p50 and
+# p99 token latency are reported. Every device figure is uncalibrated.
+name = "baseline"
+tokens = 20
+transfer = true
+bases = [
+  { preset = "phone", model = "k2" },
+  { preset = "drone", model = "k2", tokens = 40 },
+  { preset = "car", model = "k2", tokens = 40 },
+  { preset = "phone", model = "k2-phone" },   # depth is a placeholder (k2_phone_depth)
+  { preset = "car", model = "k3", tokens = 10 },  # full fill is a placeholder (k3_fill)
+]
+
+[[grid]]
+
+[reduced]
+tokens = 1
+moe_layers = 2
+bases = [{ preset = "drone", model = "k2" }]

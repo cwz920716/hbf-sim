@@ -1,1 +1,45 @@
 # hbf-sim
+
+An event-driven simulator of computing in flash for MoE decode on edge devices: a 1T
+model with Kimi K2's shape on a phone, a drone or a car, with the experts in pSLC flash
+and a digital multiply-accumulate datapath beside each plane. It implements the approved
+plan in [`docs/plan.md`](docs/plan.md); the arithmetic behind the plan and the results so
+far are in [`docs/notes.md`](docs/notes.md).
+
+**Status: version one, uncalibrated.** Every device figure is a placeholder or an
+assumption (plan sections 3 and 7). Values that rest on an item still open in plan
+section 7 are marked as placeholders in the configs and in every result row
+(`hbf_sim/placeholders.py`).
+
+## Use
+
+Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
+
+    pip install -e ".[test,plot]"
+    pytest                                     # gates 1 to 6 and the limiting cases
+    python -m hbf_sim run --preset car --model k2 --transfer
+    python -m hbf_sim run --preset drone --set rber=1e-4 ecc_variant=inorder
+    python -m hbf_sim sweep --out results      # every file in configs/sweeps (a few minutes)
+    python -m hbf_sim criteria results --out results/criteria.md
+    python -m hbf_sim plot results             # writes results/plots/*.png
+    python -m hbf_sim numerics                 # the numerical check of gate 6, printed
+
+`sweep --reduced` runs the small version of each sweep that CI runs.
+
+## Layout
+
+| Path | What it holds |
+| --- | --- |
+| `configs/dies/`, `configs/presets/`, `configs/defaults.toml` | die points, device presets and the plan's baselines, each value tagged |
+| `configs/sweeps/` | one file per sweep: bases, grids, and a `[reduced]` version for CI |
+| `hbf_sim/models.py` | K2, K2-phone and K3 shapes, weight formats, what each puts in flash |
+| `hbf_sim/layout.py` | layouts L1, L2 and L3: pages per plane for the chosen experts |
+| `hbf_sim/ecc.py` | the BCH-class code: error, uncorrectable and scale-hit probabilities |
+| `hbf_sim/flash.py` | the event model of one MoE layer: sensing, latches, datapath, decoders, vector I/O |
+| `hbf_sim/mainchip.py` | the main chip's DRAM-bound part |
+| `hbf_sim/token.py` | one token: every layer, with the flash part from `flash.py` |
+| `hbf_sim/transfer.py` | the transfer baseline: experts read over the flash interface |
+| `hbf_sim/formulas.py` | the closed forms the gates check against |
+| `hbf_sim/numerics.py` | gate 6: computing on raw data, then correcting |
+| `hbf_sim/sweep.py`, `criteria.py`, `plots.py` | sweeps to CSV, the exit criteria, the plots |
+| `results/` | the version-one sweep results, the criteria report and the plots |
