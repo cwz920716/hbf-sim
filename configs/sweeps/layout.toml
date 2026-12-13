@@ -1,0 +1,35 @@
+# Layouts L1, L2 (with and without on-die sums) and L3 under synthetic routing
+# popularity (plan section 2.5). Feeds S2. Whole tokens (every MoE layer), so that the
+# busiest layer is taken over a fixed number of layers: 2 tokens, 120 layers.
+name = "layout"
+tokens = 2
+bases = [
+  { preset = "phone", model = "k2" },
+  { preset = "drone", model = "k2" },
+  { preset = "car", model = "k2" },
+]
+
+[[grid]]
+layout = ["L1", "L3"]
+routing = ["uniform"]
+
+[[grid]]
+layout = ["L1", "L3"]
+routing = ["zipf"]
+zipf_s = [0.5, 1.0]
+
+[[grid]]
+layout = ["L2"]
+l2_on_die_sums = [true, false]
+routing = ["uniform"]
+
+[[grid]]
+layout = ["L2"]
+l2_on_die_sums = [true]
+routing = ["zipf"]
+zipf_s = [0.5, 1.0]
+
+[reduced]
+moe_layers = 1
+bases = [{ preset = "car", model = "k2" }]
+grid = [{ layout = ["L1", "L2", "L3"] }]

@@ -1,0 +1,32 @@
+# Single changes from each preset's baseline for the 1T K2 model: the shared experts in
+# BF16 as released (open item shared_format), INT4 groups of 128, INT4 weights in DRAM,
+# routing prediction (checked once, on and off, plan section 1) and the context length.
+name = "variants"
+tokens = 1
+moe_layers = 6
+transfer = true
+bases = [
+  { preset = "phone", model = "k2" },
+  { preset = "drone", model = "k2" },
+  { preset = "car", model = "k2" },
+]
+
+[[grid]]
+shared_format = ["routed", "bf16"]
+
+[[grid]]
+routed_group = [32, 128]
+
+[[grid]]
+dram_format_bytes = [1.0, 0.5625]   # INT8; INT4 with a 16-bit scale per 32
+
+[[grid]]
+routing_prediction = [false, true]
+
+[[grid]]
+context = [2048, 8192, 32768]
+
+[reduced]
+moe_layers = 1
+bases = [{ preset = "car", model = "k2" }]
+grid = [{ shared_format = ["bf16"] }]

@@ -1,0 +1,38 @@
+# One parameter at a time around each preset's baseline (1T K2): sensing, latches,
+# datapath, I/O and die points. Feeds S1, X3 and X4, and the tokens-per-second plot.
+name = "sensing"
+tokens = 1
+moe_layers = 6
+transfer = true
+bases = [
+  { preset = "phone", model = "k2" },
+  { preset = "drone", model = "k2" },
+  { preset = "car", model = "k2" },
+]
+
+[[grid]]
+tR_us = [3.0, 10.0, 20.0, 40.0, 80.0]
+
+[[grid]]
+tR_cv = [0.0, 0.2, 0.5]
+
+[[grid]]
+latches = [1, 2, 3, 5]
+
+[[grid]]
+sense_cap = [1.0, 0.5]
+
+[[grid]]
+beta_p = [0.25, 0.5, 1.0, 2.0]
+
+[[grid]]
+io_lat_us = [2.0, 5.0, 20.0]
+
+[[grid]]
+die_point = ["tlc", "qlc", "ro"]
+fill = [1.0, 0.5]
+
+[reduced]
+moe_layers = 1
+bases = [{ preset = "car", model = "k2" }]
+grid = [{ tR_us = [10.0, 40.0] }]
