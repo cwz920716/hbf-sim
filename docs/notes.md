@@ -9,6 +9,51 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-13 (night, later): the write-up
+
+### State at end of session
+
+- Branch `ccr-d216175d-49nuf7`. A relay from the user's other chat on 2026-12-13 answered
+  question 4 of the entry below: write the write-up now, in `docs/writeup.md` ("开始写总结",
+  "start writing the write-up").
+- Written: `docs/writeup.md`. It gives:
+  - the claim, what was built and the results at baseline, against the plan's expectations;
+  - the recorded result under plan section 4 as written: claim refuted (S3, S4), X3 triggers;
+  - revision 1 beside it, and what to weigh before deciding on it;
+  - what X3 turns on, with the public figures for latches and decode time;
+  - the other findings;
+  - the speed exploration, not judged, which goes into the write-up only (D57);
+  - the limits of version one, the decisions open for the user, and the next step.
+- Also changed: a sentence in the plan's status line and an entry in plan section 8 point to the
+  write-up, and so does the README. The criteria, the scope, the parameters, the code, the
+  configs and the results are unchanged.
+- Tests: 97 pass.
+- Milestone pull request #5 holds this entry and the write-up. It is based on #4 and is not
+  merged.
+
+### Decisions
+
+| # | Decision | Why | Status |
+| --- | --- | --- | --- |
+| D58 | The write-up is `docs/writeup.md`. It records the outcome under section 4 as the result, sets revision 1 beside it, and carries the speed exploration as not judged. Its numbers come from `results/` and the entries below | the stop rule (X3); the user's answer to question 4 of the entry below | done |
+
+### Questions for the user
+
+Still open: the decisions listed in section 10 of the write-up. They are the questions of the
+entries below:
+
+- revision 1;
+- X3's ranges;
+- S2's statistic;
+- X1's scope;
+- gate 3's form;
+- the open items of plan section 7 and the new values of D42;
+- device limits and K2-phone;
+- speculative decoding's assumptions;
+- the sources.
+
+---
+
 ## 2026-12-13 (night): the speed exploration goes into the write-up only
 
 ### State at end of session

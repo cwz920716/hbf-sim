@@ -12,15 +12,16 @@ section 7 are marked as placeholders in the configs and in every result row
 (`hbf_sim/placeholders.py`).
 
 **Recorded result:** under the plan's exit criteria (section 4) the claim is refuted (S3
-and S4 fail) and stop condition X3 triggers, so the next step is a write-up, not the next
-phase. A revision of
-the criteria, kept apart from the plan, is judged beside it
+and S4 fail) and stop condition X3 triggers, so the work stops at a write-up and does not go
+on to the next phase. The write-up is [`docs/writeup.md`](docs/writeup.md). A revision of the
+criteria, kept apart from the plan, is judged beside it
 ([`docs/criteria-r1.md`](docs/criteria-r1.md), `results/criteria_r1.md`).
 
 **Exploration, not judged:** levers stacked toward a token ten times faster (lower `tR`, the
 read-optimized die, more dies, DRAM INT4, placement P2 and speculative decoding, the last two
-approximated with placeholders) are in [`docs/notes.md`](docs/notes.md) and
-`results/speed_combos.md`. They go into the write-up only; the plan's scope is unchanged.
+approximated with placeholders) are in section 8 of the write-up, in
+[`docs/notes.md`](docs/notes.md) and in `results/speed_combos.md`. They go into the write-up
+only; the plan's scope is unchanged.
 
 ## Use
 
