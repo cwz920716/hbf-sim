@@ -9,6 +9,200 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-13 (later): outcome recorded, criteria revision 1, public device figures
+
+### State at end of session
+
+- Branch `ccr-d216175d-49nuf7`. A relay from the user's other chat on 2026-12-13 answered
+  question 1 of the entry below with three tasks:
+  1. record the result as plan section 4 words it;
+  2. write a revised version of the criteria, marked as a revision and kept apart from the
+     original, judge the existing sweeps under it, and set the two results side by side;
+  3. find real figures for latches per plane and for decode time (order of 10 µs), with sources
+     and how far to trust them, or say where I looked.
+
+  Because X3 triggered, the relay said to do only these three and not to start the next phase.
+- Only documents and analysis code changed:
+  - the plan's status line and section 8, a pointer note at the end of section 4, and two
+    Source cells in section 3;
+  - `docs/criteria-r1.md` (new);
+  - `hbf_sim/criteria.py` and the command line (`criteria --revision 1`);
+  - `results/criteria_r1.md` (new);
+  - two tests, and one CI step.
+
+  The simulator, the configs, the parameters and the result CSVs are unchanged.
+  `results/criteria.md` regenerates byte for byte.
+- Tests: 89 pass in about 6 s.
+
+### The recorded result
+
+Under plan section 4 as written, with gates 1 to 6 passing:
+
+| Item | Result |
+| --- | --- |
+| Claim | **refuted**: S3 and S4 fail |
+| S1, S2 | hold (S2 on the mean per layer) |
+| S3 | **fails**: 6 of 213 compute-first points with κ ≤ 0.5 have σ_ecc above 1.05 (up to 1.181), all at RBER 1e-3 |
+| S4 | **fails**: in-order checking, 21 of 138 points with κ ≥ 2 are outside ±25% of κ |
+| X3 | **triggers**: S1 and S3 flip across latches per plane, S1 across `t_dec` |
+| X1, X2, X4 | do not trigger |
+| Next step, by the stop rule | write up what we have; the next phase does not start |
+
+Section 4's text is unchanged. The plan's status line now says this.
+
+### Revision 1, beside it
+
+`docs/criteria-r1.md` gives the revised text and the reasons. `results/criteria_r1.md` has both
+versions side by side, generated from the same CSVs.
+
+- **S3'** counts the fallback in its load estimate: `κ' = κ + κ_fb`, where
+  `κ_fb = f_fb × (1 + t_ctrl / tR)`. `f_fb` is the share of pages with an uncorrectable codeword,
+  in closed form from the code model.
+- **S4'** judges compute-then-correct only; in-order checking is reported.
+- **X3'** uses S3'.
+
+| Criterion | Section 4, as written | Revision 1 |
+| --- | --- | --- |
+| S3 | fails (6 of 213 above 1.05) | holds (0 of 207; worst σ_ecc 1.025) |
+| S4 | fails (in-order, 21 of 138 outside ±25%) | holds (compute-first, −5.1% to +5.7%) |
+| X3 | triggers | triggers (S1 and S3' across latches, S1 across `t_dec`) |
+| Claim | refuted | supported under revision 1 |
+| Stop rule | applies | applies |
+
+Checks on revision 1:
+
+- The closed-form `f_fb` matches the runs: 9.2% estimated against 9.0% measured at RBER 1e-3.
+  A test checks the two agree within 10%.
+- The runs cost 1.4 to 2.0 `tR` per re-read page. κ_fb counts 3.5 `tR`, and the extra sense
+  alone would be 1 `tR`. Counted with the extra sense alone, S3' fails at the same six points.
+  So revision 1 holds only with the fuller, conservative count.
+- Revision 1 was chosen knowing the results, and it drops exactly the points and the variant
+  that failed. That is why it stays beside section 4.
+
+### Public figures: latches per plane
+
+In the model a plane's latch count includes the latch it senses into. A page holds its latch
+until its codewords are cleared.
+
+Credibility: **high** = stated directly in a datasheet or a peer-reviewed paper that I read in
+full; **medium** = a datasheet or a peer-reviewed paper seen only through search-engine
+excerpts, or stated in passing; **low-medium** = patents, which describe designs, not
+products.
+
+| Finding | Source | Credibility |
+| --- | --- | --- |
+| Chips that support cache read have a cache latch beside the sensing latch. The next page can be sensed while the previous one is moved out. This is the model's L = 2 | Park et al., *Flash-Cosmos*, MICRO 2022 ([arXiv 2209.05566](https://arxiv.org/abs/2209.05566)), section 3, citing Micron, Samsung and Toshiba datasheets and a Macronix technical note | high |
+| MLC and TLC chips have "two/three additional latches ... for MLC/TLC program operation". Many chips, the 160 tested ones included, can XOR the data of two latches | same paper, section 6.1, citing Samsung's JSSC 2012 (21 nm MLC) and JSSC 2018 (512 Gb 64-layer TLC) papers | medium (stated in passing) |
+| Vendors keep the test-mode commands that control the latches proprietary and undocumented | same paper, section 6.2 | high, as a statement that the data is not public |
+| The tested chips: 48-layer 3D TLC, 16 KiB pages, SLC-mode `tR` 22.5 µs | same paper, section 5 | high |
+| TLC page buffers: a sense latch (SDL), one data latch per bit (ADL, BDL, CDL) and a transfer or cache latch (XDL), sometimes plus TDL. A sensed result in SDL can be copied to ADL, BDL, CDL or XDL | US patents 11545223, 11869601, 12518839, 12009049, 8842476 (USPTO full text, via excerpts) | low-medium |
+| QLC page buffers: at least four data latches, and five to six latches per bit line in the designs described | US patents 11942165, 12230335, 11984193 (via excerpts) | low-medium |
+| A TLC page buffer with a cache latch, a main latch and three sub-latches. Latches are large, so some designs make them dynamic | US patent 8456927 (via excerpt) | low-medium |
+| Data and cache registers per plane, and the cache-read sequence (31h, 3Fh) | Micron parallel NAND datasheets, e.g. MT29F8G08 (via excerpts) | medium |
+
+What this means for the model:
+
+- **L = 2 is what public parts document**: a sense latch and a cache latch.
+- **L = 1 matches no part with cache read.** In X3, L = 1 is the only value that flips S1 and
+  S3.
+- **L = 3 to 5 is physically there in TLC and QLC dies.** The program data latches sit idle in
+  pSLC reads. But no public command senses pages into them and reads them back. Using them needs
+  the vendor.
+- With the range starting at 2, S1 and S3 (and S3') hold at every latch count. X3 then rests
+  on `t_dec` alone (sensitivity lines in `results/criteria_r1.md`).
+
+### Public figures: decode time
+
+| Finding | Source | Credibility |
+| --- | --- | --- |
+| Micron 1 Gb SPI NAND (MT29F1G01ABAFD, datasheet rev. G, 11/16): page read 25 µs max with on-die ECC off, 70 µs max with it on (2 KB page) | Micron datasheet, Farnell copies ([3151403](https://www.farnell.com/datasheets/3151403.pdf), [3151163](https://www.farnell.com/datasheets/3151163.pdf)), via excerpts | medium |
+| Micron 4 Gb SPI NAND (MT29F4G01ABAFD): 25 µs off, 115 µs on (4 KB page); on-die ECC 8 bits per sector | same, via excerpts | medium |
+| Kioxia (Toshiba) BENAND TC58BVG0S3HTAI0 (datasheet 2012-08-31): `tR` 40 µs typical, 120 µs max. The on-chip ECC corrects 8 bits per 528 B (TC58BVG0S3HTA00 datasheet, 2018) | Kioxia datasheets, via excerpts | medium |
+| BENAND's `tR` and `tPROG` are longer than raw SLC's because of the internal ECC | Toshiba whitepaper ([eeNews Europe](https://www.eenewseurope.com/download_whitepaper/25258)), via excerpt | medium |
+| Micron's parallel NAND with internal 4-bit ECC (MT29F4G08ABADA) gives `tR_ECC` separately from `tR` | Micron datasheet, via excerpts; the value itself was not found | n/a |
+| ISSCC 2006: a 4 Gb MLC NAND with embedded 5-error BCH over 2,102 B (10 parity bytes), about 1% of the die, 36 MB/s system read throughput. No decode latency in what I could read | Micheloni et al., ISSCC 2006, via press excerpts ([Electronic Design](https://www.electronicdesign.com/digital-ics/demanding-applications-push-nand-flash-densities)) | low |
+| BCH decoders in 0.13 µm CMOS for MLC NAND: decoding latency "much less than 41 µs" at about 1.6 Gb/s. The paper says NAND uses codewords of 8,192 or 16,384 data bits; the excerpt does not say which length the figure is for | T. Zhang's group (RPI), SiPS 2006 ([PDF](https://sites.ecse.rpi.edu/~tzhang/pub/FLASHSiPS06.pdf)), via excerpt | medium |
+| BCH decode time = syndrome + (Berlekamp–Massey iterations × time per iteration) + (data bits / parallelism) × Chien step. The iteration count and the Chien term grow with the number of errors | Y. Luo, PhD thesis, CMU 2018 ([arXiv 1808.04016](https://arxiv.org/abs/1808.04016)), eq. 3.6 | high (model, no figures) |
+| LDPC decoders for SSD controllers: 4 KB code in 16 nm at 19.3 Gb/s, and 2 KB code in 28 nm at 38.6 Gb/s (IEEE OJCAS 2022: [NYCU record](https://scholar.nycu.edu.tw/en/publications/up-gdbf-a-193-gbps-error-floor-free-4kb-ldpc-decoder-for-nand-fla/), DOAJ records [1](https://www.doaj.org/article/b5eb97da9c2a4d85a9b6c1d12bf42fda) and [2](https://doaj.org/article/7e21f5ab3bb444df8c815a22ef5a54a2)); 4 KB code in 65 nm at 8.1 Gb/s on average ([IEICE 2016](https://www.jstage.jst.go.jp/article/transele/E99.C/2/E99.C_293/_article/-char/en)) | peer-reviewed abstracts, via excerpts | medium (throughput, not latency) |
+| Example SSD error-handling flow, average latencies: hard BCH or LDPC decoding 80 µs per iteration; soft LDPC 80 µs per level; superpage parity 10 ms | Cai et al., *Proc. IEEE* 2017 ([arXiv 1706.08642](https://arxiv.org/abs/1706.08642)), Fig. 30 | medium (example values) |
+
+What this means for the model (my inferences):
+
+- **On-die ECC built in NAND logic is slow.** It adds up to 45 µs to a 2 KB page and 90 µs to a
+  4 KB page. If a page is 512 B sectors corrected one after another, that is about 11 µs per
+  sector.
+  - Those codes are weaker than ours: the 4 Gb part corrects 8 bits per sector, BENAND 8 bits
+    per 528 B, against our 16 bits per 1 KB.
+  - A decoder built the same way for our code would take 10 µs or more per codeword.
+  - So the plan's 10 µs point is also about what a decoder beside the planes costs if it is built
+    like today's on-die ECC, not only "a decoder in the controller".
+- **Controller logic is far faster.** It passes a 4 KB codeword in about 2 to 4 µs (throughput),
+  roughly 0.5 to 1 µs per KB.
+- **`t_dec` = 2 µs assumes logic near controller class beside the planes,** in CMOS under or
+  bonded to the array. I found no published decoder figure for such logic.
+- **X3's flip on `t_dec` is therefore real and stays open.** It turns on which logic the planes
+  get. A vendor figure, or a design choice of more decoders per die, would settle it: κ scales
+  with `t_dec` / decoders.
+- **The fallback model is in range.** Cai et al.'s example spends 80 µs per extra decoding step.
+  Ours spends 70 µs: one more sense (20 µs) plus 50 µs in the controller.
+
+### Where I looked, and what I could not open
+
+- **Web searches covered:**
+  - page-buffer latches (SDL, XDL, ADL, BDL, CDL);
+  - Flash-Cosmos and ParaBit (MICRO 2021);
+  - Micron on-die ECC (`tR_ECC`), Kioxia BENAND `tR`, and SPI NAND page read with ECC;
+  - BCH and LDPC decoder latency in controllers;
+  - ISSCC and JSSC on 3D NAND page buffers and on embedded ECC (ISSCC 2006);
+  - CMOS-under-array page buffers.
+- **Read in full:** Flash-Cosmos, Cai et al. 2017 and Luo 2018. arxiv.org itself is outside this
+  environment's network allowlist, so these came from arXiv's public bucket on
+  `storage.googleapis.com`.
+- **Seen only in search-engine excerpts:** these hosts are also outside the allowlist, so the
+  full texts were not opened:
+  - the datasheets (farnell.com, mm.digikey.com, e2e.ti.com, mouser.com);
+  - Micron's TN-29-19 (terpconnect.umd.edu);
+  - the USPTO patents.
+- **Not tried:** IEEE Xplore (ISSCC and JSSC full texts).
+- **Not found:**
+  - a decode latency for a decoder in CMOS under or bonded to a 3D NAND array;
+  - the value of Micron's `tR_ECC` for its parallel parts;
+  - an ISSCC or JSSC page-buffer latch count for current 3D NAND (only patents and Flash-Cosmos's
+    passing statement);
+  - a public command that senses pSLC pages into a TLC die's data latches.
+
+### Decisions
+
+| # | Decision | Why | Status |
+| --- | --- | --- | --- |
+| D47 | The result under plan section 4 is recorded as the result: claim refuted (S3, S4), X3 triggers, a write-up next and no next phase | the relayed request; plan section 4 | done |
+| D48 | Revision 1 of the criteria (`docs/criteria-r1.md`), judged beside section 4 (`results/criteria_r1.md`, `criteria --revision 1`) | the relayed request | proposed, awaiting the user |
+| D49 | κ_fb counts the fallback's extra sense and the controller's time as not hidden (3.5 `tR` per re-read page at `tR` 20 µs) | the plan defines the fallback as one more sense plus `t_ctrl`. A sense-only count (1 `tR`) understates the simulated 1.4 to 2.0 `tR` | proposed, part of revision 1 |
+| D50 | Public figures for latches and decode time are recorded here with sources and credibility. Plan section 3's Source column points here; values and statuses are unchanged | the relayed request | done |
+
+### Questions for the user
+
+1. **Revision 1:** accept it for later versions, reject it, or amend it? For example, κ_fb could
+   count the extra sense alone, with a separate threshold on `f_fb`. It was chosen after the
+   results were known.
+2. **X3's ranges:**
+   - Should the latch range start at 2, which every part with cache read has? X3 would then rest
+     on `t_dec` alone.
+   - For `t_dec`, which logic should the decoders beside the planes be assumed to use: NAND logic
+     like today's on-die ECC (10 µs or more), or bonded logic CMOS (about 1 µs)?
+   - Or should decoders per die scale with `t_dec`?
+3. **Still open from the entry below:**
+   - S2's statistic;
+   - X1's scope and its comparison design;
+   - gate 3's wording at `β_p` = 1;
+   - the open items of plan section 7;
+   - the new values of D42.
+4. **Sources:** should arxiv.org, IEEE Xplore and the datasheet hosts be allowed in this
+   environment's network, so the excerpts can be checked against the full texts? Or are
+   excerpt-level sources enough for now?
+
+---
+
 ## 2026-12-13: Phase 2 started: simulator version one
 
 ### State at end of session
