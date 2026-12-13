@@ -57,8 +57,8 @@ def cmd_sweep(a) -> int:
 
 
 def cmd_criteria(a) -> int:
-    from .criteria import report
-    text = report(a.results)
+    from .criteria import report, report_r1
+    text = report_r1(a.results) if a.revision == 1 else report(a.results)
     if a.out:
         Path(a.out).write_text(text)
     print(text)
@@ -109,6 +109,9 @@ def main(argv=None) -> int:
     c = sub.add_parser("criteria", help="judge the exit criteria from the CSVs")
     c.add_argument("results", nargs="?", default="results")
     c.add_argument("--out", default=None, help="also write the report here")
+    c.add_argument("--revision", type=int, choices=(0, 1), default=0,
+                   help="0: plan section 4 as written; 1: revision 1 beside it "
+                        "(docs/criteria-r1.md)")
     c.set_defaults(fn=cmd_criteria)
 
     p = sub.add_parser("plot", help="draw the plots from the CSVs")

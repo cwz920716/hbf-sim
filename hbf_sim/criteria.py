@@ -7,6 +7,10 @@ from uncalibrated device figures.
 
 The readings this module has to choose are listed in ``READINGS`` and printed with the
 report.
+
+Revision 1 of the criteria (``docs/criteria-r1.md``, 2026-12-13) is judged by
+``report_r1`` and shown beside section 4. It was written after the version-one results
+were known and does not replace section 4.
 """
 
 from __future__ import annotations
@@ -16,7 +20,8 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from .config import RunConfig, make_config
-from .sweep import read_csv
+from .formulas import code_model
+from .sweep import config_of, read_csv
 
 PRESETS = ("phone", "drone", "car")
 JUDGED = "k2"
@@ -284,7 +289,8 @@ def _vals(rows, key) -> str:
                      for v in sorted({r[key] for r in rows}))
 
 
-def judge_s4(res) -> Verdict:
+def judge_s4(res, judged_variants=("inorder", "cfirst")) -> Verdict:
+    """Section 4 judges both variants; revision 1 passes ``("cfirst",)``."""
     rows = _ecc_rows(res)
     v = Verdict("S4", "decoder throughput sets the ECC cost", None, "")
     if not rows:
@@ -297,7 +303,7 @@ def judge_s4(res) -> Verdict:
             continue
         devs = [r["sigma_ecc"] / r["kappa"] - 1 for r in pts]
         bad = sum(abs(d) > S4_TOL for d in devs)
-        judged = variant in ("inorder", "cfirst")
+        judged = variant in judged_variants
         if judged:
             ok &= bad == 0
         v.lines.append(
@@ -328,7 +334,10 @@ def judge_s4(res) -> Verdict:
                            f"uncorrectable codeword, so the die's decoders do less than kappa "
                            f"counts")
     v.holds = ok
-    v.summary = ("sigma_ecc within 25% of kappa wherever kappa >= 2, for both variants" if ok
+    both = len(judged_variants) > 1
+    v.summary = (("sigma_ecc within 25% of kappa wherever kappa >= 2, for both variants" if both
+                  else "with compute-then-correct, sigma_ecc within 25% of kappa wherever "
+                       "kappa >= 2") if ok
                  else "sigma_ecc strays more than 25% from kappa somewhere")
     return v
 
@@ -400,7 +409,14 @@ def judge_x2(res) -> Verdict:
 
 # -- X3 -----------------------------------------------------------------------------
 
-def judge_x3(res) -> Verdict:
+X3_RANGES = (("latches", (1, 2, 3, 5)), ("decoders", (1, 2, 4, 8)),
+             ("t_dec_us", (0.5, 2.0, 10.0)))
+
+
+def judge_x3(res, load=None, s3="S3", ranges=X3_RANGES) -> Verdict:
+    """S1 or S3 flipping across the least-supported parameters. ``load`` is S3's load
+    estimate (section 4: kappa; revision 1: kappa'), ``s3`` its name in the lines."""
+    load = load or (lambda r: r["kappa"])
     rows = [r for r in res.get("x3", []) if r["model"] == JUDGED]
     v = Verdict("X3", "the conclusion rests on an unknown", None, "")
     if not rows:
@@ -409,10 +425,10 @@ def judge_x3(res) -> Verdict:
     sig = _sigma_table(rows)
     xbest = {p: best_transfer(res, p)[0] for p in PRESETS}
     flips = []
-    for param, values in (("latches", (1, 2, 3, 5)), ("decoders", (1, 2, 4, 8)),
-                          ("t_dec_us", (0.5, 2.0, 10.0))):
+    k_name = "kappa" if s3 == "S3" else "kappa'"
+    for param, values in ranges:
         others = [f for f in ("latches", "decoders", "t_dec_us") if f != param]
-        s1, s3 = {}, {}
+        s1, s3_by = {}, {}
         for val in values:
             def at(r):
                 if not _close(r[param], val):
@@ -432,19 +448,20 @@ def judge_x3(res) -> Verdict:
                 good = r["rho"] <= S1_RHO and ratio >= S1_RATIO
                 s1_ok &= good
                 s1_txt.append(f"{p} rho {r['rho']:.3f} {ratio:.1f}x")
-            pts3 = [r for r in sig if at(r) and r["ecc_variant"] == "cfirst" and r["kappa"] <= S3_KAPPA]
+            pts3 = [r for r in sig if at(r) and r["ecc_variant"] == "cfirst" and load(r) <= S3_KAPPA]
             s3_ok = all(r["sigma_ecc"] <= S3_SIGMA for r in pts3)
             worst = max((r["sigma_ecc"] for r in pts3), default=math.nan)
-            s1[val], s3[val] = s1_ok, s3_ok
+            s1[val], s3_by[val] = s1_ok, s3_ok
             v.lines.append(f"{param} = {val:g}: S1 {'holds' if s1_ok else 'fails'} ({'; '.join(s1_txt)}); "
-                           f"S3 {'holds' if s3_ok else 'fails'} (worst sigma {worst:.3f} over "
-                           f"{len(pts3)} points with kappa <= {S3_KAPPA})")
+                           f"{s3} {'holds' if s3_ok else 'fails'} (worst sigma {worst:.3f} over "
+                           f"{len(pts3)} points with {k_name} <= {S3_KAPPA})")
         if len(set(s1.values())) > 1:
             flips.append(f"S1 flips across {param}")
-        if len(set(s3.values())) > 1:
-            flips.append(f"S3 flips across {param}")
+        if len(set(s3_by.values())) > 1:
+            flips.append(f"{s3} flips across {param}")
     v.holds = bool(flips)
-    v.summary = "; ".join(flips) if flips else "neither S1 nor S3 flips across the three parameters"
+    v.summary = "; ".join(flips) if flips else \
+        f"neither S1 nor {s3} flips across the {'three parameters' if len(ranges) == 3 else 'ranges'}"
     return v
 
 
@@ -546,4 +563,225 @@ def report(results_dir: str | Path) -> str:
     out.append("## Readings")
     out.append("")
     out += [f"- {line}" for line in READINGS]
+    return "\n".join(out) + "\n"
+
+
+# == Revision 1 (docs/criteria-r1.md) ===============================================
+#
+# Written on 2026-12-13, after the version-one results were known. Plan section 4 stays
+# as written, and its outcome is the recorded result; revision 1 is judged beside it.
+# Changed: S3' counts the uncorrectable fallback in its load estimate, S4' judges
+# compute-then-correct only, and X3' uses S3'. S1, S2, X1, X2 and X4 are unchanged.
+
+R1_READINGS = [
+    "kappa' = kappa + kappa_fb, and kappa_fb = f_fb x (1 + t_ctrl / tR) is the fallback's time "
+    "per page in units of tR: a page with an uncorrectable codeword is sensed once more and then "
+    "waits t_ctrl for the controller (plan section 3), counted as if neither were hidden.",
+    "f_fb = 1 - (1 - P_unc)^(codewords per page) is the share of pages holding an uncorrectable "
+    "codeword, from the code model (P_unc = P(more than t errors in a codeword)). With clustered "
+    "errors the two classes of pages (90% at the RBER, 10% at 10x) are mixed. Like kappa it is a "
+    "closed form, known before a run; the share measured in the runs is shown beside it.",
+    "S4' keeps kappa (decoder time only) as its reference. With compute-then-correct the "
+    "decoders and the fallback are separate resources, so the time follows the larger load, "
+    "not their sum.",
+    "Both versions read S2 on the mean per layer (open item); on the busiest layer S2 fails at "
+    "the car in both.",
+]
+
+R1_CHANGES = {
+    "S3": "load estimate counts the fallback: kappa' = kappa + f_fb (1 + t_ctrl / tR)",
+    "S4": "judged for compute-then-correct only; in-order reported",
+    "X3": "uses S3' in place of S3",
+}
+
+
+def _hit(p: float, n: int) -> float:
+    """P(at least one of n independent codewords is hit), each with probability p."""
+    if p <= 0.0:
+        return 0.0
+    if p >= 1.0:
+        return 1.0
+    return -math.expm1(n * math.log1p(-p))
+
+
+def fallback_share_cfg(cfg: RunConfig) -> float:
+    """Closed form (revision 1): the share of pages holding an uncorrectable codeword."""
+    if cfg.ecc_variant == "none" or cfg.rber <= 0:
+        return 0.0
+    code = code_model(cfg)
+    return sum(s * _hit(pe * pu, code.cw_per_page) for s, pe, pu in code.classes())
+
+
+def kappa_fb_cfg(cfg: RunConfig) -> float:
+    """The fallback's load on a plane, in units of tR (revision 1)."""
+    if cfg.tR <= 0:
+        return 0.0
+    return fallback_share_cfg(cfg) * (1.0 + cfg.t_ctrl_us * 1e-6 / cfg.tR)
+
+
+def kappa_r1(r: dict) -> float:
+    """kappa' of a result row; caches f_fb and kappa_fb in the row (a copy, see _sigma_table)."""
+    if "kappa_r1" not in r:
+        cfg = config_of(r)
+        r["fallback_est"] = fallback_share_cfg(cfg)
+        r["kappa_fb"] = kappa_fb_cfg(cfg)
+        r["kappa_r1"] = r["kappa"] + r["kappa_fb"]
+    return r["kappa_r1"]
+
+
+def _span(rows, f, fmt="{:.3f}") -> str:
+    vals = [f(r) for r in rows]
+    lo, hi = fmt.format(min(vals)), fmt.format(max(vals))
+    return lo if lo == hi else f"{lo} to {hi}"
+
+
+def judge_s3_r1(res) -> Verdict:
+    rows = _ecc_rows(res)
+    v = Verdict("S3", "ECC is cheap where the decoders and the fallback keep up", None, "")
+    if not rows:
+        v.summary = "ECC results missing"
+        return v
+    for variant in ("cfirst", "through"):
+        pts = [r for r in rows if r["ecc_variant"] == variant and kappa_r1(r) <= S3_KAPPA]
+        if not pts:
+            continue
+        worst = max(pts, key=lambda r: r["sigma_ecc"])
+        bad = [r for r in pts if r["sigma_ecc"] > S3_SIGMA]
+        if variant == "cfirst":
+            v.holds = not bad
+        label = "judged" if variant == "cfirst" else "reported"
+        v.lines.append(
+            f"{variant} ({label}): {len(pts)} points with kappa' <= {S3_KAPPA}; worst sigma "
+            f"{worst['sigma_ecc']:.3f} ({_where(worst)}); {len(bad)} above {S3_SIGMA}")
+    cf = [r for r in rows if r["ecc_variant"] == "cfirst"]
+    left = [r for r in cf if r["kappa"] <= S3_KAPPA < kappa_r1(r)]
+    if left:
+        failed4 = [r for r in cf if r["kappa"] <= S3_KAPPA and r["sigma_ecc"] > S3_SIGMA]
+        v.lines.append(
+            f"{len(left)} compute-first points with kappa <= {S3_KAPPA} have kappa' > {S3_KAPPA} "
+            f"and leave the judged set ({sum(r in left for r in failed4)} of the {len(failed4)} "
+            f"above {S3_SIGMA} under section 4): RBER {_vals(left, 'rber')}; fallback share "
+            f"{_span(left, lambda r: r['fallback_est'], '{:.1%}')} estimated, "
+            f"{_span(left, _fallback_share, '{:.1%}')} measured; kappa "
+            f"{_span(left, lambda r: r['kappa'])}, kappa' {_span(left, kappa_r1)}; sigma "
+            f"{_span(left, lambda r: r['sigma_ecc'])}")
+    v.summary = ("with compute-then-correct, sigma_ecc <= 1.05 wherever kappa' <= 0.5" if v.holds
+                 else "sigma_ecc exceeds 1.05 at some points with kappa' <= 0.5")
+    return v
+
+
+def judge_all_r1(res) -> list[Verdict]:
+    return [judge_s1(res), judge_s2(res), judge_s3_r1(res), judge_s4(res, ("cfirst",)),
+            judge_x1(res), judge_x2(res), judge_x3(res, load=kappa_r1, s3="S3'"), judge_x4(res)]
+
+
+def _claim(vs: list[Verdict], revision: str) -> tuple[str, str]:
+    s = [v for v in vs if v.key.startswith("S")]
+    failed = [v.key for v in s if v.holds is False]
+    if all(v.holds for v in s):
+        claim = f"supported{revision}: S1 to S4 hold"
+    elif failed:
+        claim = f"refuted{revision}: {', '.join(failed)} {'fails' if len(failed) == 1 else 'fail'}"
+    else:
+        claim = "not judged: some criteria not evaluated"
+    trig = [v.key for v in vs if v.key.startswith("X") and v.holds]
+    return claim, (", ".join(trig) + (" triggers" if len(trig) == 1 else " trigger")) if trig \
+        else "none trigger"
+
+
+def sensitivity_r1(res) -> list[str]:
+    """Checks beside revision 1; none of them is a verdict."""
+    lines = []
+    cf = [r for r in _ecc_rows(res) if r["ecc_variant"] == "cfirst"]
+    if cf:
+        for r in cf:
+            kappa_r1(r)
+        only = [r for r in cf if r["kappa"] + r["fallback_est"] <= S3_KAPPA]
+        bad = [r for r in only if r["sigma_ecc"] > S3_SIGMA]
+        worst = max((r["sigma_ecc"] for r in only), default=math.nan)
+        lines.append(
+            f"S3' counting the extra sense alone (kappa + f_fb, without t_ctrl): {len(bad)} of "
+            f"{len(only)} compute-first points above {S3_SIGMA} (worst sigma {worst:.3f}), so "
+            f"S3' would {'fail' if bad else 'hold'}.")
+        left = [r for r in cf if r["kappa"] <= S3_KAPPA < r["kappa_r1"]
+                and _fallback_share(r) > 0]
+        if left:
+            cost = lambda r: (r["sigma_ecc"] - 1) / _fallback_share(r)  # noqa: E731
+            t_fb = _span(left, lambda r: 1 + r["t_ctrl_us"] / r["tR_us"], "{:.1f}")
+            lines.append(
+                f"Simulated cost of a re-read page, (sigma - 1) / measured share, where the "
+                f"revision changes the verdict: {_span(left, cost, '{:.1f}')} tR. kappa_fb "
+                f"counts {t_fb} tR, the extra sense alone 1 tR; the latches hide part of the "
+                f"controller's time.")
+    ranges = (("latches", (2, 3, 5)),) + X3_RANGES[1:]
+    for load, s3, name in ((None, "S3", "section 4"), (kappa_r1, "S3'", "revision 1")):
+        x = judge_x3(res, load=load, s3=s3, ranges=ranges)
+        if x.holds is None:
+            continue
+        lines.append(
+            f"X3 ({name}) with the latch range starting at 2, as every NAND with cache read has "
+            f"a sense latch and a cache latch per plane (docs/notes.md, 2026-12-13): "
+            f"{x.mark().lower()} ({x.summary}).")
+    return lines
+
+
+def report_r1(results_dir: str | Path) -> str:
+    res = load_results(results_dir)
+    v0, v1 = judge_all(res), judge_all_r1(res)
+    c0, t0 = _claim(v0, " as worded")
+    c1, t1 = _claim(v1, " under revision 1")
+    out = ["# Exit criteria: plan section 4 and revision 1, side by side", "",
+           "Status: **uncalibrated**. Every device figure is a placeholder or an assumption "
+           "(plan sections 3 and 7), so these verdicts are about the model, not about real parts. "
+           "Gates 1 to 6 are the tests (`pytest`).", "",
+           "Revision 1 (`docs/criteria-r1.md`) was written on 2026-12-13, after the version-one "
+           "results were known. It does not replace plan section 4: the outcome under section 4 "
+           "is the recorded result, and revision 1 is shown beside it. `results/criteria.md` is "
+           "the full report under section 4.", "",
+           "| Criterion | Plan section 4, as written | Revision 1 | Changed in revision 1 |",
+           "| --- | --- | --- | --- |"]
+    for a, b in zip(v0, v1):
+        out.append(f"| {a.key} | {a.mark()} | {b.mark()} | {R1_CHANGES.get(a.key, 'no')} |")
+    out.append(f"| **Claim** | {c0} | {c1} | |")
+    out.append(f"| **Stop conditions** | {t0} | {t1} | |")
+    out.append("")
+    trig0 = [a.key for a in v0 if a.key.startswith("X") and a.holds]
+    trig1 = [b.key for b in v1 if b.key.startswith("X") and b.holds]
+    rule = ("the plan's stop rule applies{}: write up what we have and do not go on to the next "
+            "phase.")
+    if trig0 and trig1:
+        out.append(f"A stop condition triggers under both versions ({', '.join(trig0)} under "
+                   f"section 4, {', '.join(trig1)} under revision 1), so "
+                   + rule.format(" either way"))
+        out.append("")
+    elif trig0 or trig1:
+        which = "section 4" if trig0 else "revision 1"
+        out.append(f"Under {which} {', '.join(trig0 or trig1)} "
+                   f"{'triggers' if len(trig0 or trig1) == 1 else 'trigger'}, so "
+                   + rule.format(f" under {which}"))
+        out.append("")
+    for b in v1:
+        if b.key not in R1_CHANGES:
+            continue
+        out.append(f"## {b.key} (revision 1): {b.title}: {b.mark()}")
+        out.append("")
+        out.append(b.summary + ".")
+        out.append("")
+        for line in b.lines:
+            out.append(f"- {line}" if not line.startswith("  ") else f"  - {line.strip()}")
+        out.append("")
+    out.append("## Unchanged")
+    out.append("")
+    out.append("S1, S2, X1, X2 and X4 are judged as in plan section 4; their lines are in "
+               "`results/criteria.md`.")
+    out.append("")
+    out.append("## Sensitivity (not verdicts)")
+    out.append("")
+    out += [f"- {line}" for line in sensitivity_r1(res)] or ["- no results"]
+    out.append("")
+    out.append("## Readings of revision 1")
+    out.append("")
+    out += [f"- {line}" for line in R1_READINGS]
+    out.append("")
+    out.append("The readings of section 4 (`results/criteria.md`) apply to both versions.")
     return "\n".join(out) + "\n"

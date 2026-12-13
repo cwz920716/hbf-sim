@@ -11,6 +11,12 @@ assumption (plan sections 3 and 7). Values that rest on an item still open in pl
 section 7 are marked as placeholders in the configs and in every result row
 (`hbf_sim/placeholders.py`).
 
+**Recorded result:** under the plan's exit criteria (section 4) the claim is refuted (S3
+and S4 fail) and stop condition X3 triggers, so the next step is a write-up, not the next
+phase. A revision of
+the criteria, kept apart from the plan, is judged beside it
+([`docs/criteria-r1.md`](docs/criteria-r1.md), `results/criteria_r1.md`).
+
 ## Use
 
 Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
@@ -21,6 +27,7 @@ Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
     python -m hbf_sim run --preset drone --set rber=1e-4 ecc_variant=inorder
     python -m hbf_sim sweep --out results      # every file in configs/sweeps (a few minutes)
     python -m hbf_sim criteria results --out results/criteria.md
+    python -m hbf_sim criteria results --revision 1 --out results/criteria_r1.md
     python -m hbf_sim plot results             # writes results/plots/*.png
     python -m hbf_sim numerics                 # the numerical check of gate 6, printed
 
@@ -42,4 +49,4 @@ Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
 | `hbf_sim/formulas.py` | the closed forms the gates check against |
 | `hbf_sim/numerics.py` | gate 6: computing on raw data, then correcting |
 | `hbf_sim/sweep.py`, `criteria.py`, `plots.py` | sweeps to CSV, the exit criteria, the plots |
-| `results/` | the version-one sweep results, the criteria report and the plots |
+| `results/` | the version-one sweep results, the criteria reports (plan section 4; revision 1 beside it) and the plots |
