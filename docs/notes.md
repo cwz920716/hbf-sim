@@ -9,6 +9,41 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-13 (night): the speed exploration goes into the write-up only
+
+### State at end of session
+
+- Branch `ccr-d216175d-49nuf7`. A relay from the user's other chat on 2026-12-13 answered
+  questions 1 and 4 of the entry below. The 10× exploration goes into the write-up only, and the
+  plan's scope is not revised. Placement P2, low-`tR` dies and speculative decoding stay out of
+  the plan, where section 5 has them. So no low-`tR` die point is added.
+- Only this file and a line of the README changed. The plan, the code, the configs and the
+  results are unchanged.
+- Milestone pull requests #1 to #4 stay open and unmerged. This entry goes onto #4, the
+  exploration's milestone, rather than a pull request of its own.
+
+### Decisions
+
+| # | Decision | Why | Status |
+| --- | --- | --- | --- |
+| D57 | The speed exploration (D51 to D55) goes into the write-up only. The plan's scope is unchanged: P2, low-`tR` dies and speculative decoding stay outside it, as plan section 5 has them, and no low-`tR` die point is added | the user's answer to questions 1 and 4 of the entry below | answered |
+
+### Questions for the user
+
+Still open, as the relay listed them:
+
+1. **Device limits** (question 2 below): how many dies, or how much SLC, per preset? Should the
+   phone's target be K2-phone?
+2. **Speculative decoding's assumptions** (question 3 below), now only for the write-up's
+   account of the exploration.
+3. **Revision 1 of the criteria**, **X3's ranges** and **S2's statistic** (questions 1 to 3 of
+   the entry "2026-12-13 (later)"), with the items still open from before.
+4. **The write-up:** by the stop rule it is the next step. Should it be written now, and where:
+   for example `docs/writeup.md`, with the recorded result, revision 1 beside it, and this
+   exploration?
+
+---
+
 ## 2026-12-13 (evening): speed combinations toward 10× (exploratory, not judged)
 
 ### State at end of session

@@ -20,7 +20,7 @@ the criteria, kept apart from the plan, is judged beside it
 **Exploration, not judged:** levers stacked toward a token ten times faster (lower `tR`, the
 read-optimized die, more dies, DRAM INT4, placement P2 and speculative decoding, the last two
 approximated with placeholders) are in [`docs/notes.md`](docs/notes.md) and
-`results/speed_combos.md`.
+`results/speed_combos.md`. They go into the write-up only; the plan's scope is unchanged.
 
 ## Use
 
