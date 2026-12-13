@@ -38,6 +38,9 @@ class LayerPlan:
     x_bytes: float
     h_bytes: float
     active_bytes: float  # exact active expert bytes of the layer
+    # Exploration only (hbf_sim.explore, multi-token passes): a page of entry s takes
+    # t_mac * mac_scale[s] in the datapath. None, the default, keeps one t_mac per page.
+    mac_scale: list[float] | None = None
 
     @property
     def nA(self) -> list[int]:

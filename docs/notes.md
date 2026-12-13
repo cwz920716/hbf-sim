@@ -9,6 +9,273 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-13 (evening): speed combinations toward 10× (exploratory, not judged)
+
+### State at end of session
+
+- Branch `ccr-d216175d-49nuf7`. Relays from the user's other chat on 2026-12-13 asked whether
+  decode could be an order of magnitude faster ("速度能不能提高一个数量级"), then for a combination
+  sweep ("跑组合扫描"). The ask: stack single changes; report per preset the fastest combinations,
+  their token time and multiple of the baseline, the split between the DRAM part and the flash
+  part, and what is still missing for 10×. New assumptions are placeholders. The plan's criteria
+  do not change and the next phase does not start.
+
+  The same relays asked for a pull request per milestone ("每一个milestones都要"), and for this
+  session to watch them and handle feedback ("订阅并自动处理"), never merging.
+- This is exploration. Plan section 4, the recorded result (claim refuted, X3 triggers) and
+  revision 1 are unchanged. The next phase has not started.
+- Changed:
+  - `hbf_sim/explore.py` (new) and `python -m hbf_sim explore`;
+  - one optional field in `LayerPlan`, `mac_scale` (default none), which `flash.simulate_layer`
+    uses for multi-token passes only. With it unset the simulator is unchanged: the sensing and
+    variants sweeps regenerate byte for byte;
+  - `tests/test_explore.py` (8 tests), a reduced `explore` step in CI, and the README;
+  - `results/speed_combos.csv` and `results/speed_combos.md` (new).
+- Tests: 97 pass.
+- Milestone pull requests: #1 (plan), #2 (simulator version one) and #3 (criteria record and
+  revision 1) are open and stacked. #4 holds this entry. None is merged.
+
+### What was run
+
+Six levers, each at one setting, stacked in every combination (64) on each preset's 1T K2
+baseline:
+
+| Lever | Setting | Status |
+| --- | --- | --- |
+| Lower `tR` | 3 µs, from 20 µs (the read-optimized die's own is 5 µs) | placeholder: a low-latency SLC class; no part cited |
+| Read-optimized die | the `ro` die point: 16 planes, 4 KB pages, 32 GB of SLC | die point of plan section 3, uncalibrated |
+| More dies | twice the dies, at half the fill (the car goes from half to a quarter) | placeholder |
+| DRAM weights at INT4 | 4.5 bits per weight instead of INT8 | placeholder; quality not measured |
+| P2: attention and the rest in flash | below | placeholder approximation |
+| Speculative decoding | 4 positions per pass, acceptance 0.8 per draft token, free drafts, a 4-wide datapath | placeholder approximation |
+
+Then, around each preset's fastest combination and its fastest without speculative decoding:
+
+- four times the dies, or twice the planes per die at the same capacity;
+- `tR` 5 and 10 µs;
+- 2 decoders per die;
+- vector I/O at 2 µs or 32 GB/s;
+- for speculative decoding: 2 or 8 positions, acceptance 0.6, a 0.5 GB draft model read from
+  DRAM per draft token, a one-wide datapath, and Zipf routing with s = 1 as a stand-in for
+  routing locality.
+
+252 runs in all, 1.5 minutes on 4 cores. As in the sensing sweep, each pass simulates 6 of the
+60 MoE layers, and 6 layers' attention passes, and scales them; seed 1.
+
+The shared expert is already in flash under P1. So "moving the shared experts and attention into
+flash" is placement P2: what P1 keeps in DRAM moves to flash.
+
+How the two new pieces are approximated:
+
+- **P2 for K2.** Plan sections 2.3 and 5 name P2 and leave it until after the version-one
+  results. The attention projections, the layer-0 FFN and the LM head go to flash in the routed
+  experts' 4-bit format (4.35 GB more) and are computed beside the planes. Each MLA layer becomes
+  five dense passes on the flash side:
+  1. `W_qa` and `W_kva` (15.1M weights);
+  2. `W_qb` (18.9M);
+  3. `W_UK` (4.2M);
+  4. `W_UV` (4.2M), after the attention core;
+  5. `o_proj` (58.7M).
+
+  Between passes 3 and 4 the main chip runs the attention core over the KV cache. Each pass
+  broadcasts its input to the dies and gathers its output at the main chip. Its pages may be
+  sensed before its input arrives. Passes do not overlap each other. Norms, RoPE, residuals and
+  the routers stay on the main chip. DRAM keeps only the KV cache and the routers: 0.74 GB per
+  token (0.67 GB with the routers at INT4) instead of 8.48 GB.
+- **Speculative decoding.** Plan section 5 describes it: checking `k` draft tokens "senses the
+  union of their experts once and uses each sensed page `k` times".
+  - A pass covers m positions. Each position routes on its own (uniform routing: about 31 routed
+    experts for m = 4), and the union is sensed once.
+  - A pass yields (1 − α^m)/(1 − α) tokens on average: 2.95 at m = 4 and α = 0.8.
+  - Weights and the KV cache are read once per pass. Operations, vectors over the flash I/O and
+    the LM head's logits scale with m.
+  - A page that n positions use takes `ceil(n / width)` × `t_mac` in the datapath.
+  - Drafts cost DRAM reads, if any.
+
+Two further assumptions come with a lower `tR`:
+
+- The datapath keeps `t_mac = β_p × tR`. At 3 µs it must be 6.7 times as fast as at 20 µs:
+  about 19 G MAC/s per plane on 16 KB pages.
+- Each die gets the fewest decoders that hold κ at or below 0.4 (the drone and car baselines run
+  at 0.38). At 3 µs and RBER 1e-5 the drone and car need 13 per die, or 9 on the read-optimized
+  die. The phone, at RBER 1e-6, keeps 2.
+
+### Results (uncalibrated; per token)
+
+10× means 42.9 ms on the phone, 30.6 ms on the drone and 15.3 ms on the car. The baselines are
+428.8, 306.3 and 153.1 ms, of which the main chip's DRAM part is 113.1, 84.9 and 34.0 ms.
+
+Single levers, as multiples of the baseline:
+
+| Lever alone | Phone | Drone | Car |
+| --- | --- | --- | --- |
+| `tR` 3 µs | 2.65 | 2.56 | 2.86 |
+| Read-optimized die | 2.38 | 2.02 | 2.22 |
+| Twice the dies | 1.52 | 1.50 | 1.58 |
+| DRAM INT4 | 1.12 | 1.13 | 1.10 |
+| Speculative decoding (m = 4) | 1.03 | 1.05 | 1.01 |
+| P2 | 0.98 | 0.98 | 0.91 |
+
+Fastest combinations, in ms per token:
+
+- "Main chip" is the DRAM part.
+- "Flash" is sensing and arithmetic on the planes.
+- "I/O" is the vectors between the main chip and the dies.
+- "SLC" is the dies' capacity in SLC mode.
+
+| Preset | Combination | ms | × | Main chip | Flash | I/O | Dies × planes, SLC |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| phone | `tR` 3 + ro die + 2× dies + DRAM INT4 + P2 + spec | 32.8 | 13.1 | 3.0 | 26.3 | 3.4 | 34 × 16, 1.17 TB |
+| phone | the same without spec | 41.3 | 10.4 | 9.0 | 27.4 | 4.9 | 34 × 16, 1.17 TB |
+| phone | fastest without more dies: `tR` 3 + ro die + DRAM INT4 + P2 + spec | 57.6 | 7.4 | 3.0 | 51.2 | 3.4 | 17 × 16, 0.58 TB |
+| drone | `tR` 3 + 2× dies + DRAM INT4 + P2 + spec | 28.4 | 10.8 | 2.3 | 22.6 | 3.4 | 26 × 6, 1.19 TB |
+| drone | the same without spec | 35.9 | 8.5 | 6.7 | 24.1 | 5.0 | 26 × 6, 1.19 TB |
+| drone | fastest without more dies: `tR` 3 + DRAM INT4 + P2 + spec | 49.4 | 6.2 | 2.3 | 43.7 | 3.4 | 13 × 6, 0.60 TB |
+| car | `tR` 3 + 2× dies + DRAM INT4 + P2 + spec | 16.8 | 9.1 | 0.9 | 12.4 | 3.5 | 51 × 6, 2.34 TB |
+| car | the same without spec | 21.6 | 7.1 | 2.7 | 13.8 | 5.1 | 51 × 6, 2.34 TB |
+| car | fastest without more dies: `tR` 3 + DRAM INT4 + P2 + spec | 27.0 | 5.7 | 0.9 | 22.6 | 3.4 | 26 × 6, 1.19 TB |
+
+One change at a time around each preset's fastest combination (the first row), as multiples of
+the baseline:
+
+| Change | Phone | Drone | Car |
+| --- | --- | --- | --- |
+| none: the fastest combination as run | 13.1 | 10.8 | 9.1 |
+| four times the dies instead of two | 21.1 | 16.8 | 13.4 |
+| twice the planes per die | 21.1 | 17.1 | 13.4 |
+| Zipf routing, s = 1 | 15.2 | 12.4 | 10.4 |
+| vector I/O at 32 GB/s | 13.9 | 11.6 | 10.4 |
+| vector I/O at 2 µs | 13.4 | 11.1 | 9.6 |
+| 2 positions per pass | 12.9 | 10.5 | 8.9 |
+| one-wide datapath | 11.9 | 9.8 | 8.3 |
+| 0.5 GB draft model | 10.8 | 9.2 | 8.1 |
+| 8 positions per pass | 10.4 | 8.8 | 7.4 |
+| acceptance 0.6 | 9.7 | 8.0 | 6.7 |
+| `tR` 5 µs | 8.6 | 7.2 | 6.3 |
+| 2 decoders per die | 13.1 | 4.7 | 4.2 |
+| `tR` 10 µs | 4.6 | 3.9 | 3.5 |
+
+The same around the fastest combination without speculative decoding:
+
+| Change | Phone | Drone | Car |
+| --- | --- | --- | --- |
+| none: the fastest without spec as run | 10.4 | 8.5 | 7.1 |
+| four times the dies instead of two | 15.0 | 12.0 | 9.5 |
+| twice the planes per die | 14.9 | 12.2 | 9.5 |
+| vector I/O at 2 µs | 10.9 | 9.1 | 7.8 |
+| vector I/O at 32 GB/s | 10.6 | 8.8 | 7.5 |
+| `tR` 5 µs | 7.2 | 6.0 | 5.1 |
+| 2 decoders per die | 10.4 | 4.0 | 3.4 |
+
+`results/speed_combos.md` has every preset's tables, with the main chip, flash, I/O and draft
+times, dies, SLC capacity and decoders of each run. `results/speed_combos.csv` has all 252 runs.
+
+### What the runs say
+
+1. **No single lever comes near 10×.** The strongest alone is `tR` 3 µs, at 2.6 to 2.9 times.
+2. **The DRAM part caps every combination that leaves it in place.** At one token per pass,
+   P1's main-chip part alone (113.1, 84.9 and 34.0 ms) limits the speedup to 3.8, 3.6 and 4.5
+   times, however fast the flash is. With DRAM INT4 the caps are 6.4, 6.1 and 7.6 times. So 10×
+   needs P2 or speculative decoding. Every run that reached 10× had P2. Speculative decoding was
+   needed as well, except at the largest die counts: the phone's 34 or more read-optimized dies
+   and the drone's 51 TLC dies.
+3. **P2 pays only once the planes are fast.** Alone it is slower (0.91 to 0.98 times): the
+   baseline planes deliver 44, 64 and 123 GB/s, less than the DRAM's 75, 100 and 250 GB/s. Under
+   P2 the KV cache is most of what is left of the DRAM part: 576 MB per token at 8K context in
+   BF16, which takes 7.7, 5.8 and 2.3 ms.
+4. **Speculative decoding hardly helps the MoE part under independent routing.** Four positions
+   sense about 3.5 times the expert pages of one: about 31 routed experts plus the shared one,
+   against 8 plus 1. That cancels the 2.95 tokens a pass yields, so alone it gives 1.01 to 1.05
+   times. It pays for what is read once per pass (DRAM, attention, LM head, I/O latency): 1.26 to
+   1.29 times on top of the other levers. How often real K2 routing repeats experts across
+   neighbouring tokens decides how much more it can give. Zipf routing with s = 1, a stand-in,
+   adds 14 to 16%. Measured K2 routing is already an open item.
+5. **Where 10× is reached** (every lever at a placeholder value):
+   - **Phone:** with twice the dies at 3 µs and P2. 34 read-optimized dies (544 planes,
+     743 GB/s, 1.17 TB of SLC) reach 10.4× without speculative decoding and 13.1× with it. 17 QLC
+     dies (also 1.17 TB of pSLC) reach 10.8×, only with it. At the phone's own die count the best
+     is 7.4×, or 6.4× without speculative decoding.
+   - **Drone:** with 26 TLC dies at 3 µs (13 decoders per die), P2 and speculative decoding:
+     10.8×. Without speculative decoding it needs four times the dies (51) or twice the planes
+     per die: 12.0×.
+   - **Car:** not within the six levers: 9.1× at 51 TLC dies. It needs one more of: four times
+     the dies (101 TLC dies, 4.6 TB of SLC) or twice the planes per die (13.4×); routing
+     locality (10.4×); or vector I/O at 32 GB/s (10.4×).
+6. **What is still missing at the fastest points:**
+   - **Plane bandwidth.** Under P2 a token senses about 18 GB: 13.6 GB of experts and 4.4 GB of
+     the rest. 10× at one token per pass then needs roughly 0.7 TB/s of plane bandwidth on the
+     phone and 1.1 TB/s on the drone, 16 and 17 times the baselines'. This is my estimate from
+     the runs, not a separate simulation. The car needs more than 3.3 TB/s (27 times): at 3.3 TB/s
+     (101 dies) it reaches 9.5×, because the I/O and each pass's fill do not shrink with more
+     planes.
+   - **Pages per plane.** When each plane has few pages per pass, the fill and the tails of each
+     pass show. The car at four times the dies senses about 22 pages per plane per MoE layer and
+     reaches 66% of its planes' bandwidth. The phone's read-optimized dies sense about 100 and
+     reach 90%.
+   - **Vector I/O.** P2 adds five round trips per layer: 3.4 to 5.1 ms per token at 5 µs and
+     8 GB/s, a quarter to a third of the car's fastest token.
+   - **Decoders and datapath.** At 3 µs and RBER 1e-5, holding κ at 0.4 takes 13 decoders per
+     die, 6.5 times the baseline's. With 2, the drone and car fall to 4.7 and 4.2 times. The
+     datapath must run 6.7 times as fast, and m wide for speculative decoding; one wide costs
+     about 9%.
+   - **Speculative decoding's inputs.** Acceptance 0.8 and free drafts are optimistic. At
+     acceptance 0.6 no preset stays at 10×. With a 0.5 GB draft model only the phone does
+     (10.8×).
+   - **The device.** The runs that reach 10× hold 1.17 to 2.34 TB of SLC on the phone (17 QLC
+     dies, or 34 to 68 read-optimized ones), 1.19 to 2.34 TB on the drone (26 to 51 TLC dies)
+     and 2.34 to 4.63 TB on the car (51 to 101 TLC dies). The phone's baseline already needs
+     572 GB of pSLC, more than phones carry. Area, power and cost are out of scope (plan
+     section 5).
+
+### Placeholders and caveats
+
+- Every result is uncalibrated. Every lever's value is a placeholder: `SPEED_PLACEHOLDERS` in
+  `hbf_sim/explore.py`, printed at the top of `results/speed_combos.md`.
+- P2's five passes are my decomposition of MLA decode. `W_UK` and `W_UV` could instead be
+  chained per head within a die or kept on the main chip, and passes could overlap. The quality
+  of INT4 attention and an INT4 LM head is not measured.
+- Speculative decoding assumes independent routing per position, acceptance 0.8, free drafts
+  and an m-wide datapath, unless a row says otherwise.
+- Each run simulates 6 of the 60 MoE layers with one seed. The union of experts varies more at
+  m = 8.
+- Nothing here is judged. It feeds no criterion of plan section 4 and does not change the
+  recorded result.
+
+### Decisions
+
+| # | Decision | Why | Status |
+| --- | --- | --- | --- |
+| D51 | The speed exploration is kept apart from the judged results, in its own module, command and result files. The criteria, configs and earlier results are unchanged | the relayed request: exploratory, criteria unchanged, no next phase | done |
+| D52 | P2 for K2 is approximated as five dense passes per MLA layer at INT4, with the attention core and the routers on the main chip | the request: approximate what the simulator lacks with placeholders, and mark them | placeholder |
+| D53 | Speculative decoding is approximated as passes over m positions with independent routing, (1 − α^m)/(1 − α) tokens per pass and an m-wide datapath, with α 0.8 and free drafts in the factorial | the same; plan section 5's description | placeholder |
+| D54 | With a lower `tR`, decoders per die rise to hold κ at or below 0.4, and `t_mac` scales with `tR` | without more decoders, ECC rather than sensing sets the pace at 3 µs on the drone and car (4.2 to 4.7× instead of 9 to 11×) | placeholder |
+| D55 | `LayerPlan.mac_scale` is optional and is the only change to the simulator. Earlier sweeps regenerate byte for byte | multi-token passes need a datapath time per expert | done |
+| D56 | One pull request per milestone (#1 to #4), each based on the one before. This session opens them and never merges them. Their comments and CI are watched | the user: "每一个milestones都要", then "订阅并自动处理" | done |
+
+### Questions for the user
+
+1. **Which levers to take further, if any?** On the 1T model, 10× needs all of these, each a new
+   hardware or model assumption:
+   - P2;
+   - a low-`tR` class of die;
+   - two to four times the dies or planes;
+   - more decoders;
+   - speculative decoding, except on the phone and the drone at the largest die counts.
+
+   The plan leaves P2 until after the version-one results and names speculative decoding as the
+   next sweep axis (section 5). X3 has triggered, so by the stop rule the next step is a
+   write-up, not the next phase. Should this exploration go into the write-up only? Or should the
+   plan be revised to bring some of these levers into scope, with your approval?
+2. **Device limits:** how many dies, or how much SLC, is acceptable per preset? The phone already
+   needs 572 GB of pSLC for the 1T model. Should the phone's target be K2-phone instead?
+3. **Speculative decoding:** what acceptance, and what source of drafts (a draft model,
+   MTP-style heads, prompt lookup)? Measured K2 routing would show how often neighbouring tokens
+   share experts.
+4. **Low `tR`:** should a low-latency SLC die (about 3 µs, with about 13 decoders per die or
+   faster decoders) become a die point?
+
+---
+
 ## 2026-12-13 (later): outcome recorded, criteria revision 1, public device figures
 
 ### State at end of session

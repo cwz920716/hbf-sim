@@ -145,9 +145,23 @@ def simulate_layer(plan: LayerPlan, fp: FlashParams, t_main: float,
         rnd = random.Random(int(rng_err.integers(1 << 62)))
         stream: list = [None] * Np  # [page, positions, index, done up to, uncorrectable]
 
+    n_act = len(plan.experts)
+    # Exploration only: datapath time per page from the plan's mac_scale (phase A pages
+    # in entry order, then phase B pages). None, the default, keeps t_mac for every page.
+    tmac = None
+    if plan.mac_scale is not None:
+        if var in (INSTREAM, THROUGH):
+            raise NotImplementedError("mac_scale needs the variant none, inorder_early or cfirst")
+        tmac = []
+        for p in range(Np):
+            row: list[float] = []
+            for s in range(n_act):
+                row.extend([t_mac * plan.mac_scale[s]] * int(plan.pages_a[s, p]))
+            for s in range(n_act):
+                row.extend([t_mac * plan.mac_scale[s]] * int(plan.pages_b[s, p]))
+            tmac.append(row)
     # Through-SiLU bookkeeping: the expert of each phase-A page, the phase-B page range
     # of each expert on each plane, and the corrections that arrive after h left.
-    n_act = len(plan.experts)
     if var == THROUGH and errs:
         exA, bstart = [], []
         for p in range(Np):
@@ -268,7 +282,7 @@ def simulate_layer(plan: LayerPlan, fp: FlashParams, t_main: float,
             stream[p] = [i, pos, 0, 0, bad]
             push(heap, (t + (pos[0] + 1) * t_cw, next(cnt), INSYN, p, i))
             return
-        push(heap, (t + t_mac, next(cnt), MAC, p, i))
+        push(heap, (t + (t_mac if tmac is None else tmac[p][i]), next(cnt), MAC, p, i))
 
     def submit_one(p: int, t: float) -> float:
         if D <= 0:
