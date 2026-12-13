@@ -1,5 +1,6 @@
 # Tests (gates 1 to 6 and the limiting cases), then every sweep in its reduced form
-# and the criteria report on those results. The full sweeps run by hand:
+# and the criteria report on those results, then the exploratory speed
+# combinations in their reduced form. The full sweeps run by hand:
 # python -m hbf_sim sweep --out results
 name: ci
 on: [push, pull_request]
@@ -16,3 +17,4 @@ jobs:
       - run: python -m hbf_sim sweep --reduced --out reduced-results --workers 2
       - run: python -m hbf_sim criteria reduced-results
       - run: python -m hbf_sim criteria reduced-results --revision 1
+      - run: python -m hbf_sim explore --reduced --out reduced-results --workers 2
