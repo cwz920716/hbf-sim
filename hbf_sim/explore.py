@@ -28,10 +28,20 @@ Levers (``Levers``), each stacked on a preset's baseline (placement P1, one toke
   takes ``ceil(n / width)`` times ``t_mac`` for a page that ``n`` positions use (``width``
   0 means ``m``: an m-wide datapath). Drafting reads ``draft_GB`` from DRAM per draft token.
 - ``io_lat_us``, ``io_GBps``: the flash vector I/O (0 keeps the baseline's).
+- ``n_dies``: an exact die count (0 keeps ``dies_x``); the model must fit (fill at most 1).
+  Added on 2026-12-22 for the phone's 20 ms target (``hbf_sim.phone_target``).
+- ``cache_GB``: an expert cache in DRAM (added on 2026-12-22). Each MoE layer keeps its
+  share of ``cache_GB`` in DRAM, in the flash format: the shared expert first, then routed
+  experts by popularity rank. After routing, the main chip computes some of the hits from
+  DRAM while the planes compute the rest, at the same time. Per layer it takes the number of
+  hits that minimizes the larger of the two estimates (the planes' most pages times tR, and
+  the hits' DRAM bytes over the bandwidth); the layer then takes the longer of the simulated
+  flash part and the DRAM part. Copies stay in flash, so the dies do not change.
 """
 
 from __future__ import annotations
 
+import copy
 import itertools
 import math
 import os
@@ -72,6 +82,10 @@ SPEED_PLACEHOLDERS: dict[str, str] = {
     "spec": "Speculative decoding as passes over m positions: independent routing per "
             "position, acceptance alpha per draft token, draft cost as DRAM bytes per draft "
             "token, and an m-wide datapath unless width says otherwise.",
+    "expert_cache": "An expert cache in DRAM: per layer, the shared expert and the most "
+                    "popular routed experts; hits split between DRAM and the planes, which "
+                    "run at the same time. Popularity is synthetic (uniform or Zipf), and the "
+                    "DRAM's free share for the cache is assumed.",
 }
 
 
@@ -94,6 +108,8 @@ class Levers:
     io_lat_us: float = 0.0  # 0: the baseline's
     io_GBps: float = 0.0  # 0: the baseline's
     decoders: int = -1  # -1: scaled to hold kappa (KAPPA_TARGET); otherwise per die, as given
+    n_dies: int = 0  # 0: from dies_x; otherwise exactly this many dies
+    cache_GB: float = 0.0  # expert cache in DRAM, over all MoE layers
 
     def label(self) -> str:
         parts = []
@@ -124,6 +140,10 @@ class Levers:
             parts.append(f"io {self.io_GBps:g} GB/s")
         if self.decoders >= 0:
             parts.append(f"{self.decoders} decoders")
+        if self.n_dies:
+            parts.append(f"{self.n_dies} dies")
+        if self.cache_GB:
+            parts.append(f"cache {self.cache_GB:g} GB")
         return " + ".join(parts) or "baseline"
 
 
@@ -235,6 +255,77 @@ def moe_plan(cfg: RunConfig, rr: np.random.Generator, pop, m: int, width: int) -
     return plan
 
 
+def cached_per_layer(cfg: RunConfig, cache_GB: float) -> int:
+    """Experts (the shared one counted first) each MoE layer keeps in a cache of cache_GB."""
+    if cache_GB <= 0:
+        return 0
+    s = cfg.shape
+    n = int(cache_GB * 1e9 / s.n_moe / cfg.sizes.expert_bytes)
+    return min(n, s.n_experts + 1)
+
+
+def _drop_shared(plan: LayerPlan) -> None:
+    plan.pages_a[0] = 0
+    plan.pages_b[0] = 0
+    for name, arr in (("slice_a", plan.pages_a), ("slice_b", plan.pages_b)):
+        n = arr.sum(axis=0)
+        tot = sum(getattr(plan, name))
+        setattr(plan, name, (tot * n / max(n.sum(), 1)).tolist())
+
+
+def cached_moe_plan(cfg: RunConfig, rr: np.random.Generator, pop, m: int, width: int,
+                    n_cached: int, bw: float, peak: float, t0=None) -> tuple[LayerPlan, float, int, int]:
+    """An MoE layer for m positions with an expert cache: (plan of what the planes compute,
+    DRAM time of the hits the main chip computes, hits taken by DRAM, hits in the cache).
+    ``t0(plan)`` gives the flash part of a plan with no hits taken (simulated on copies of
+    the streams); the planes' time for k hits taken is estimated as t0 scaled by the most
+    pages on any plane. Without a cache it is moe_plan, from the same stream."""
+    s = cfg.shape
+    picks = [choose_experts(rr, s.n_experts, s.top_k, pop) for _ in range(m)]
+    count = Counter(e for pick in picks for e in pick)
+    chosen = picks[0] if m == 1 else list(count)
+    w = width or m
+    shared_cached = n_cached >= 1
+    # hits in priority order: the shared expert (always used), then routed by rank
+    hits = ([-1] if shared_cached else []) + sorted(e for e in chosen if e < n_cached - 1)
+    eb = cfg.sizes.expert_bytes
+    ew = s.expert_params
+
+    def build(k: int) -> LayerPlan:
+        taken = set(hits[:k])
+        rest = [e for e in chosen if e not in taken]
+        plan = build_plan(cfg.sizes, cfg.dies, cfg.planes, cfg.page_bytes, cfg.layout, rest,
+                          cfg.l2_on_die_sums, cfg.l2_partial_bytes)
+        if -1 in taken:
+            _drop_shared(plan)
+        if m > 1:
+            plan.x_bytes *= m
+            plan.h_bytes *= m
+            plan.slice_a = [v * m for v in plan.slice_a]
+            plan.slice_b = [v * m for v in plan.slice_b]
+            mult = [math.ceil(m / w)] + [math.ceil(count[e] / w) for e in rest]
+            if any(x != 1 for x in mult):
+                plan.mac_scale = [float(x) for x in mult]
+        return plan
+
+    def t_dram(k: int) -> float:
+        uses = sum(m if e < 0 else count[e] for e in hits[:k])
+        return max(k * eb / bw, 2 * ew * uses / peak if peak > 0 else 0.0)
+
+    best_k, best, per_page = 0, None, cfg.tR
+    for k in range(len(hits) + 1):
+        plan = build(k)
+        tot = plan.pages_a.sum(axis=0) + plan.pages_b.sum(axis=0)
+        if tot.sum() == 0:
+            break  # keep something on the planes
+        if k == 0 and t0 is not None and hits:
+            per_page = t0(plan) / float(tot.max())
+        est = max(float(tot.max()) * per_page, t_dram(k))
+        if best is None or est < best[0]:
+            best, best_k = (est, plan), k
+    return best[1], t_dram(best_k), best_k, len(hits)
+
+
 # -- one configuration ----------------------------------------------------------------------
 
 def scaled_decoders(cfg: RunConfig, target: float = KAPPA_TARGET) -> int:
@@ -263,7 +354,13 @@ def configure(preset: str, lev: Levers, model: str = "k2") -> RunConfig:
         cfg = cfg.with_(planes=cfg.planes * lev.planes_x)
     fill = cfg.fill / lev.dies_x
     total = cfg.sizes.total_bytes + (p2_flash_bytes(cfg) if lev.p2 else 0.0)
-    cfg = cfg.with_(fill=fill, n_dies=math.ceil(total / (cfg.capacity_bytes * fill) - 1e-9))
+    if lev.n_dies:
+        fill = total / (lev.n_dies * cfg.capacity_bytes)
+        if fill > 1 + 1e-9:
+            raise ValueError(f"{lev.n_dies} dies cannot hold {total / 1e9:.0f} GB")
+        cfg = cfg.with_(fill=fill, n_dies=lev.n_dies)
+    else:
+        cfg = cfg.with_(fill=fill, n_dies=math.ceil(total / (cfg.capacity_bytes * fill) - 1e-9))
     return cfg.with_(decoders=lev.decoders if lev.decoders >= 0 else scaled_decoders(cfg))
 
 
@@ -285,6 +382,10 @@ def simulate(cfg: RunConfig, lev: Levers, moe_layers: int | None = 6) -> dict:
     bits = s.routed_format.bits
     w = lev.width or m
     acc = Counter()
+
+    n_cached = cached_per_layer(cfg, lev.cache_GB)
+    cache_stall = cache_busy = 0.0
+    hits_dram = hits_all = 0
 
     def layer(plan: LayerPlan, before: float, dense: bool) -> tuple[float, float]:
         lr = simulate_layer(plan, fp, before, rt, re_, rf)
@@ -345,17 +446,30 @@ def simulate(cfg: RunConfig, lev: Levers, moe_layers: int | None = 6) -> dict:
     p0 = acc["pages"]
     for j in range(n_sim):
         li = s.n_dense + (j % s.n_moe)
-        f, io = layer(moe_plan(cfg, rr, pop, m, w), before_moe[li], False)
+        if n_cached:
+            def t0(plan, before=before_moe[li]):
+                lr = simulate_layer(plan, fp, before, *copy.deepcopy((rt, re_, rf)))
+                return lr.flash + lr.io
+            plan, t_c, k, nh = cached_moe_plan(cfg, rr, pop, m, w, n_cached, bw, peak, t0)
+            f, io = layer(plan, before_moe[li], False)
+            cache_busy += t_c
+            cache_stall += max(0.0, t_c - (f + io))
+            hits_dram += k
+            hits_all += nh
+        else:
+            f, io = layer(moe_plan(cfg, rr, pop, m, w), before_moe[li], False)
         moe_flash += f
         moe_io += io
     moe_pages = (acc["pages"] - p0) * scale
     acc["pages"] = p0 + moe_pages
     moe_flash *= scale
     moe_io *= scale
+    cache_stall *= scale
+    cache_busy *= scale
     draft = (m - 1) * lev.draft_GB * 1e9 / bw if m > 1 else 0.0
     flash = attn_flash + other_flash + moe_flash
     io = attn_io + other_io + moe_io
-    t_pass = main + flash + io + draft
+    t_pass = main + flash + io + draft + cache_stall
     tk = tau(m, lev.alpha)
     row = {f.name: getattr(lev, f.name) for f in fields(Levers)}
     row.update({
@@ -372,7 +486,14 @@ def simulate(cfg: RunConfig, lev: Levers, moe_layers: int | None = 6) -> dict:
         "moe_flash_s": moe_flash / tk, "moe_io_s": moe_io / tk,
         "attn_flash_s": attn_flash / tk, "attn_io_s": attn_io / tk,
         "other_flash_s": other_flash / tk, "other_io_s": other_io / tk,
-        "dram_bytes_per_token": (dram + (m - 1) * lev.draft_GB * 1e9) / tk,
+        "cache_stall_s": cache_stall / tk, "cache_dram_busy_s": cache_busy / tk,
+        "experts_cached_per_layer": n_cached,
+        "cache_hits_per_pass": hits_all / n_sim, "cache_hits_to_dram_per_pass": hits_dram / n_sim,
+        "dram_s": (main + draft + cache_stall) / tk,
+        "dram_share": (main + draft + cache_stall) / t_pass,
+        "dram_busy_share": (main + draft + cache_busy) / t_pass,
+        "dram_bytes_per_token": (dram + (m - 1) * lev.draft_GB * 1e9
+                                 + hits_dram * cfg.sizes.expert_bytes * scale) / tk,
         "flash_bytes_sensed_per_token": acc["pages"] * cfg.page_bytes / tk,
         "moe_bytes_sensed_per_token": moe_pages * cfg.page_bytes / tk,
         "status": UNCALIBRATED,
@@ -408,8 +529,9 @@ def refinements(best: Levers) -> list[Levers]:
 
 
 def _job(args) -> dict:
-    preset, lev, moe_layers = args
-    return simulate(configure(preset, lev), lev, moe_layers)
+    preset, lev, moe_layers, *rest = args
+    model = rest[0] if rest else "k2"
+    return simulate(configure(preset, lev, model), lev, moe_layers)
 
 
 def run_many(jobs: list[tuple[str, Levers, int]], workers: int | None = None) -> list[dict]:
@@ -475,7 +597,8 @@ def _in_factorial(r: dict) -> bool:
     return (r["dies_x"] in (1, 2) and r["planes_x"] == 1 and r["tR_us"] in (0, 3)
             and r["die_point"] in ("", "ro") and r["m"] in (1, 4) and r["alpha"] == 0.8
             and not r["draft_GB"] and not r["width"] and r["routing"] == "uniform"
-            and not r["io_lat_us"] and not r["io_GBps"] and r["decoders"] == -1)
+            and not r["io_lat_us"] and not r["io_GBps"] and r["decoders"] == -1
+            and not r.get("n_dies") and not r.get("cache_GB"))
 
 
 def _n_levers(r: dict) -> int:

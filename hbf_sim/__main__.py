@@ -74,6 +74,14 @@ def cmd_explore(a) -> int:
     return 0
 
 
+def cmd_phone_target(a) -> int:
+    from .phone_target import phone_target
+    rows = phone_target(a.out, moe_layers=a.moe_layers, workers=a.workers, reduced=a.reduced)
+    print(f"{len(rows)} scenarios; wrote {Path(a.out) / 'phone_target.csv'} and "
+          f"{Path(a.out) / 'phone_target.md'}")
+    return 0
+
+
 def cmd_plot(a) -> int:
     from .plots import plot_all
     for p in plot_all(a.results, a.out):
@@ -133,6 +141,15 @@ def main(argv=None) -> int:
     e.add_argument("--workers", type=int, default=None)
     e.add_argument("--reduced", action="store_true", help="two combinations only, for CI")
     e.set_defaults(fn=cmd_explore)
+
+    t = sub.add_parser("phone-target", help="exploratory: fewest dies for 20 ms per token "
+                                            "on the phone (placeholders, not judged)")
+    t.add_argument("--out", default="results")
+    t.add_argument("--moe-layers", type=int, default=6,
+                   help="MoE layers simulated per pass, scaled to all (default 6)")
+    t.add_argument("--workers", type=int, default=None)
+    t.add_argument("--reduced", action="store_true", help="one scenario only, for CI")
+    t.set_defaults(fn=cmd_phone_target)
 
     p = sub.add_parser("plot", help="draw the plots from the CSVs")
     p.add_argument("results", nargs="?", default="results")
