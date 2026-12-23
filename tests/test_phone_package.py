@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from hbf_sim.phone_package import (Case, cases, energy_per_token_J, evaluate, pj_needed,
-                                   power_floor_s)
+from hbf_sim.phone_package import (Case, bytes_breakdown, cases, energy_per_token_J, evaluate,
+                                   pj_needed, power_floor_s)
 
 
 def test_energy_and_floor():
@@ -24,6 +24,14 @@ def test_cases_respect_capacity():
 
 def test_power_floor_never_shortens_a_token():
     r = evaluate(Case("qlc", True, "opt", 16), moe_layers=2)
-    for k in ("T_low_phone_s", "T_high_phone_s", "T_low_half_s", "T_high_half_s"):
+    for k in ("T_opt_s", "T_mid_s", "T_pess_s"):
         assert r[k] >= r["T_sim_s"]
-    assert r["T_high_half_s"] >= r["T_low_phone_s"]
+    assert r["T_pess_s"] >= r["T_mid_s"] >= r["T_opt_s"]
+
+
+def test_bytes_breakdown_adds_up():
+    b = bytes_breakdown()
+    assert b["expert_MB"] == pytest.approx(24.77, abs=0.01)  # 3 x 7168 x 2048 x 4.5 bit
+    assert b["sensed_p1_GB"] == pytest.approx(b["routed_GB"] + b["shared_GB"])
+    assert b["sensed_p1_GB"] == pytest.approx(13.38, abs=0.01)
+    assert b["sensed_p2_GB"] - b["sensed_p1_GB"] == pytest.approx(b["p2_extra_GB"])

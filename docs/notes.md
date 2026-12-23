@@ -9,6 +9,31 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-23（重算）: 手机 K2 从头核对每个输入（探索性，不评判）
+
+### 本次结束时的状态
+
+- 分支 `milestone/phase2-phone-recompute`，基于 `milestone/phase2-phone-package`（PR #7）。用户看完
+  PR #7 后说“重算一遍，从头开始”：每个输入重新找出处，不沿用 PR #7 的结果。
+- 改动：`hbf_sim/phone_package.py` 的能耗、功耗、DRAM 带宽、向量 I/O 全部换成新出处，加了
+  `bytes_breakdown()`（按模型形状逐项推每 token 字节）和 `NOT_FOUND`（查过没找到的）；结果表改成
+  乐观 / 中间 / 悲观三端。`tests/test_phone_package.py` 加了字节逐项相加的检查。
+  `docs/phone-20ms.md` 那一节整节重写，`results/phone_package.{csv,md}` 重新生成。
+- 结果（未校准）：16 颗 die 时 K2 乐观 166 ms/token、中间 559 ms、悲观 1.7 s（最差组合 3.3 s）；
+  32 颗 die 时功耗把乐观端压在约 167 ms。6 W 下到 20 ms 要闪存读能耗 0.4 到 0.8 pJ/bit。
+- 每 token 感测：P1 13.38 GB、P2 17.73 GB（按形状算）；模拟器给 13.6 和 18.0 GB，差在整页读。
+
+### 决定
+
+| # | 决定 | 理由 | 状态 |
+| --- | --- | --- | --- |
+| D65 | 闪存读能耗取 10 / 24 / 50 pJ/bit（低：ISSCC 2025 经 imec 转引；中、高：Frontgrade 数据手册 SLC 4 plane 和单 plane 读电流算出），弃用 FlashPower 2010 的 102.4 和 HBFWeave 的 8 | 用户要更直接、更新的测量；数据手册是能查到的最直接来源 | proposed |
+| D66 | 持续功耗取 6 / 3.5 / 2.2 W（游戏实测，Electronics Cooling 2015 的 45 °C 热设计），弃用转述 Reddit 的 6 W 和 3 W 占位 | 用户要正经测量 | proposed |
+| D67 | `phone-package` 里 DRAM 带宽用 84.8 GB/s（Snapdragon 8 Elite Gen 5 的 LPDDR5X 5300 MHz × 64 bit），向量 I/O 用 4.64 GB/s（UFS 4.1）；手机 preset 本身不改，以免改动 PR #6 的结果 | 替换占位，但只在这个模块里 | proposed |
+| D63 | 封装上限仍是 16 颗 die、宽松 32 颗；UFS 4.1 的 die 数各家都没公开 | 重新查过，没有更新的公开数 | proposed |
+
+---
+
 ## 2026-12-23: 手机用标准 K2；封装和功耗限制（探索性，不评判）
 
 ### 本次结束时的状态
