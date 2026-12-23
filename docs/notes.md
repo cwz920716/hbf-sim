@@ -9,6 +9,27 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-23（再算）: 读能耗从位线和字线逐项推（探索性，不评判）
+
+### 本次结束时的状态
+
+- 分支 `milestone/phase2-flash-energy`，基于 `milestone/phase2-phone-recompute`（PR #8）。用户说
+  “10pjperbitbseems a lot”、“整页读出不是问题”、“raw array sense is only 1-10 according to Google”、“重算”。
+- 新增 `hbf_sim/flash_energy.py`（阵列逐项：位线、单元电流、字线、感测放大器；外围由数据手册拟合）和
+  `tests/test_flash_energy.py`；`phone_package.py` 的闪存能耗改由它按 die 算，加了“旋钮”一端。
+- 结果（未校准）：阵列 0.9 / 4.4 / 13.7 pJ/bit；加外围后 QLC 20 µs 是 6.6 / 10.2 / 19.5，读优化 3 µs 是
+  1.9 / 5.4 / 14.8。16 颗 die 乐观 165 ms（卡在 die），32 颗读优化 die 乐观 43 ms；九个旋钮都用上约 0.66 pJ/bit。
+
+### 决定
+
+| # | 决定 | 理由 | 状态 |
+| --- | --- | --- | --- |
+| D68 | 闪存读能耗改用逐项模型：阵列（位线、字线、感测放大器）加外围（固定电流和偏置电流按 tR 摊），取代 D65 的 10 / 24 / 50 | 用户指出整页不浪费、阵列本身只有 1 到 10 pJ/bit；数据手册的数大半是长 tR 里的外围 | proposed |
+| D69 | 本设计每次读付阵列和外围，不付出 die 的 I/O、控制器和 UFS 链路；乘加和 ECC 解码另算（未算） | 乘加在键合 CMOS 上 | proposed |
+| D65 | （见下一条目） | 被 D68 取代 | superseded |
+
+---
+
 ## 2026-12-23（重算）: 手机 K2 从头核对每个输入（探索性，不评判）
 
 ### 本次结束时的状态
@@ -27,7 +48,7 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 | # | 决定 | 理由 | 状态 |
 | --- | --- | --- | --- |
-| D65 | 闪存读能耗取 10 / 24 / 50 pJ/bit（低：ISSCC 2025 经 imec 转引；中、高：Frontgrade 数据手册 SLC 4 plane 和单 plane 读电流算出），弃用 FlashPower 2010 的 102.4 和 HBFWeave 的 8 | 用户要更直接、更新的测量；数据手册是能查到的最直接来源 | proposed |
+| D65 | ~~闪存读能耗取 10 / 24 / 50 pJ/bit（低：ISSCC 2025 经 imec 转引；中、高：Frontgrade 数据手册 SLC 4 plane 和单 plane 读电流算出），弃用 FlashPower 2010 的 102.4 和 HBFWeave 的 8 | 用户要更直接、更新的测量；数据手册是能查到的最直接来源 | proposed |
 | D66 | 持续功耗取 6 / 3.5 / 2.2 W（游戏实测，Electronics Cooling 2015 的 45 °C 热设计），弃用转述 Reddit 的 6 W 和 3 W 占位 | 用户要正经测量 | proposed |
 | D67 | `phone-package` 里 DRAM 带宽用 84.8 GB/s（Snapdragon 8 Elite Gen 5 的 LPDDR5X 5300 MHz × 64 bit），向量 I/O 用 4.64 GB/s（UFS 4.1）；手机 preset 本身不改，以免改动 PR #6 的结果 | 替换占位，但只在这个模块里 | proposed |
 | D63 | 封装上限仍是 16 颗 die、宽松 32 颗；UFS 4.1 的 die 数各家都没公开 | 重新查过，没有更新的公开数 | proposed |
