@@ -19,3 +19,4 @@ jobs:
       - run: python -m hbf_sim criteria reduced-results --revision 1
       - run: python -m hbf_sim explore --reduced --out reduced-results --workers 2
       - run: python -m hbf_sim phone-target --reduced --out reduced-results --workers 2
+      - run: python -m hbf_sim phone-package --reduced --out reduced-results --workers 1

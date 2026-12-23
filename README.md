@@ -26,7 +26,9 @@ only; the plan's scope is unchanged.
 **Phone at 20 ms per token (exploratory, not judged; in Chinese):** the fewest dies that bring
 the phone to about 50 tokens per second, for K2 and K2-phone, with an expert cache in DRAM and the
 earlier levers, are in [`docs/phone-20ms.md`](docs/phone-20ms.md) and `results/phone_target.md`
-（手机每秒 50 个 token 的最省组合，中文）.
+（手机每秒 50 个 token 的最省组合，中文）. The same doc covers the user's choice of the
+standard K2 and how fast it runs within a phone's package and power limits, with sources
+(`results/phone_package.md`).
 
 ## Use
 
@@ -43,6 +45,7 @@ Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
     python -m hbf_sim numerics                 # the numerical check of gate 6, printed
     python -m hbf_sim explore --out results    # exploratory speed levers toward 10x (not judged)
     python -m hbf_sim phone-target --out results  # exploratory: fewest dies for 20 ms on the phone
+    python -m hbf_sim phone-package --out results  # exploratory: K2 within the phone's package and power
 
 `sweep --reduced` runs the small version of each sweep that CI runs.
 
@@ -64,4 +67,5 @@ Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
 | `hbf_sim/sweep.py`, `criteria.py`, `plots.py` | sweeps to CSV, the exit criteria, the plots |
 | `hbf_sim/explore.py` | exploratory, not judged: speed levers stacked toward a 10x faster token, with placement P2 and speculative decoding approximated by placeholders |
 | `hbf_sim/phone_target.py` | exploratory, not judged: the fewest dies for 20 ms per token on the phone, per scenario |
+| `hbf_sim/phone_package.py` | exploratory, not judged: K2 within the phone's package die limit and a power floor, with cited values |
 | `results/` | the version-one sweep results, the criteria reports (plan section 4; revision 1 beside it), the plots, and the exploratory speed combinations (`speed_combos.*`) |

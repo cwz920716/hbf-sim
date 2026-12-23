@@ -9,6 +9,28 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-23: 手机用标准 K2；封装和功耗限制（探索性，不评判）
+
+### 本次结束时的状态
+
+- 分支 `milestone/phase2-phone-package`，基于 `milestone/phase2-phone-20ms`（PR #6）。用户在
+  2026-12-23 说“那就用标准版本，不要缩小版”，又在听说 16 颗 die 是占位、功耗没建模后说
+  “那就先算这个”。
+- 新增：`hbf_sim/phone_package.py`、`python -m hbf_sim phone-package`、
+  `tests/test_phone_package.py`、`results/phone_package.{csv,md}`；`docs/phone-20ms.md` 加了一节。
+- 结果（未校准）：一个手机封装放不下读优化 die 的 K2（要 17 颗），只能用 16 颗 QLC 当 pSLC，
+  乐观约 168 ms/token；功耗按 6 W、8 pJ/bit 算，die 再多也只到约 140 ms；悲观约 3.8 s。
+
+### 决定
+
+| # | 决定 | 理由 | 状态 |
+| --- | --- | --- | --- |
+| D62 | 手机用 1T 标准 K2，K2-phone 只作对照 | 用户 2026-12-23：“那就用标准版本，不要缩小版” | answered |
+| D63 | 手机封装上限 16 颗 die，宽松 32 颗，都带出处 | 替换占位；用户要先算放不放得下 | proposed |
+| D64 | 功耗用“每 token 感测字节和 DRAM 字节乘每 bit 能耗、除以持续功耗”作下限，取它和模拟时间的较大者 | 一阶估计；主芯片和 MAC 计算没算，所以偏乐观 | proposed |
+
+---
+
 ## 2026-12-22: 手机 20 ms/token 的最省组合（探索性，不评判）
 
 ### 本次结束时的状态
