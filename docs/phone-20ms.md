@@ -36,6 +36,27 @@
 5. **最大的风险是草稿模型的代价和读延迟。** 草稿从 DRAM 读会让 DRAM 部分占到 38% 到 49%，
    die 数多出五到八成。tR 从 3 µs 放到 5 µs，die 数多七成左右。
 
+## 悲观估计（2026-12-23 补）
+
+用户问“悲观估计呢”。悲观组合：读优化 die 用它自己的读延迟（read latency）5 µs，不用 Zipf 路由
+局部性（routing locality），不用专家缓存（expert cache），投机解码（speculative decoding）取
+草稿模型（draft model）每个草稿 token 从 DRAM 读 0.5 GB，或者不用投机解码，哪个差取哪个。
+DRAM 权重仍是 INT4。
+
+| 模型 | 放置 | 到 20 ms 要几个 die | SLC | 到不了时最快 |
+| --- | --- | --- | --- | --- |
+| K2-phone | P2 | 26（不用投机解码）；32（投机 α=0.8，草稿 0.5 GB） | 0.89 TB；1.10 TB | |
+| K2-phone | P1 | 到不了 | | 不用投机解码约 27 ms（约 37 token/s），DRAM 部分 25.4 ms 已封顶；用草稿 0.5 GB 的投机解码要约 71 个 die 才勉强到 20.2 ms |
+| K2 | P2 | 256 个以内到不了 | | 约 22.7 ms（约 44 token/s），要 256 个 die、8.8 TB |
+| K2 | P1 | 到不了 | | 约 38 ms（约 26 token/s），DRAM 部分 29.5 ms |
+
+- 接受率（acceptance）α 降到 0.6 时，K2-phone P2 加草稿 0.5 GB 要 64 个 die（2.2 TB），比
+  不用投机解码（26 个）差得多。所以悲观情形下应关掉投机解码，按 26 个 die 算。
+- 连读优化 die 也不用、只用现有那种 QLC die 当 pSLC 用（20 µs）时，K2-phone P2 不用投机解码要
+  80 个 die（5.5 TB SLC）。
+- 悲观情形里只有 K2-phone 加 P2 能到 20 ms，而且 26 个 die 已超过手机封装约 16 个 die 的占位
+  假设。
+
 ## 规律：闪存时间约等于要读的专家字节除以 plane 总读带宽
 
 在闪存内计算（compute in flash）里，每个 token 的闪存时间大约是“这个 token 要感测
