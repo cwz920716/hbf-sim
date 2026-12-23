@@ -9,6 +9,24 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-23（字线）: 字线能耗能省多少（探索性，不评判）
+
+### 本次结束时的状态
+
+- 分支 `milestone/phase2-wordline`，基于 `milestone/phase2-flash-energy`（PR #9）。用户问“Wordline能不能优化”，又说“让线程算一下”。
+- `flash_energy.py` 加了连读时的开关代价、电荷回收、字线四个方向的逐条表、`WL_REAL` 和 `WL_AGGR` 两组；`phone_package.py` 按布局算连读页数，加“乐观/中间/悲观加字线”三端；旋钮一端改成层数保持 300。
+- 结果（未校准）：中间值字线 2.99 降到 0.06 pJ/bit；32 颗读优化 die 乐观 34 ms、中间 91 ms、悲观 272 ms；16 颗 die 中间 216 ms。
+
+### 决定
+
+| # | 决定 | 理由 | 状态 |
+| --- | --- | --- | --- |
+| D70 | 字线按连读页数摊：页数取 L1 布局里一个 plane 每阶段连读一个专家的页数（读优化 die 32 颗 6 页） | 模拟器先读完所有专家的阶段 A 再读阶段 B；跨阶段保持要非标准块译码 | proposed |
+| D71 | 旋钮一端层数保持 300，不再用 PR #9 的 128 层 | 128 层的容量放不下 K2（16 颗 die 约 470 GB） | proposed |
+| D72 | 读干扰和刷新先只估不进模型；列为主要风险 | pSLC 的读干扰上限和写入能耗都没找到公开值 | proposed |
+
+---
+
 ## 2026-12-23（再算）: 读能耗从位线和字线逐项推（探索性，不评判）
 
 ### 本次结束时的状态
