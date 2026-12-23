@@ -33,7 +33,8 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from .config import make_config
-from .flash_energy import per_bit
+from .flash_energy import array_params, per_bit
+from .read_disturb import pages_per_block, refresh_summary
 from .layout import build_plan
 from .explore import INT4_DRAM_BYTES, configure, p2_flash_bytes, simulate
 from .phone_target import CACHE_GB, PRESET, Scenario, min_dies
@@ -79,6 +80,9 @@ PHONE_IO_GBPS = 4.64  # UFS 4.1 maximum data rate (Kioxia UFS 4.1); the preset's
 ENDS = {"opt": ("low", "high"), "mid": ("mid", "mid"), "pess": ("high", "low"),
         "opt_wl": ("low_wl", "high"), "mid_wl": ("mid_wl", "mid"), "pess_wl": ("high_wl", "low"),
         "knobs": ("knobs", "high")}
+# "_rf" ends: the "_wl" ends plus the refresh that read disturb forces (``read_disturb``),
+# at that end's read-count limit and program energy (asked for on 2026-12-23, "查读干扰上限").
+RF_ENDS = {"opt_rf": "opt", "mid_rf": "mid", "pess_rf": "pess"}
 
 SOURCES = {
     "Samsung 1TB eUFS (2019), 16 dies": "https://news.samsung.com/global/samsung-breaks-"
@@ -135,7 +139,9 @@ NOT_FOUND = [
     "手机里闪存到 SoC 比 UFS 更快的链路：没有在售产品。UFS 5.0 规格是 10.8 GB/s，还没上市。",
     "能引用的“阵列感测 1 到 10 pJ/bit”：FlashPower、Ko 等 2026、Jang 等、NITRO、Tanzawa 2018 都只给公式或"
     "相对比例。3D NAND 位线、字线电容和读电压泵效率也没有公开实测值。",
-    "子块数减少的面积代价、pSLC 的读干扰上限和写一页的能耗：都没找到。",
+    "子块数减少的面积代价：没找到。",
+    "3D NAND pSLC 的读干扰上限（刷新前读多少次）、写一页的能耗和写入时间：没有公开实测；"
+    "用的是平面 SLC 的数和厂商经验值。",
 ]
 
 LEVER_SETS = {  # (spec, cache): from the most optimistic to none
@@ -252,6 +258,21 @@ def evaluate(c: Case, moe_layers: int | None = 6) -> dict:
         row[f"flash_pj_{end}"] = fpj
         row[f"E_token_J_{end}"] = e
         row[f"T_{end}_s"] = max(t, power_floor_s(sensed, dram, fpj, POWER_W[pk]))
+    stored = cfg.sizes.total_bytes + (p2_flash_bytes(cfg) if c.p2 else 0.0)
+    for end, base in RF_ENDS.items():
+        fk, pk = ENDS[f"{base}_wl"]
+        p = array_params(fk, hold)
+        pages = pages_per_block(p.n_wl, p.sub_blocks)
+        rf0 = refresh_summary(pages, 1.0, 1.0, cfg.tR_us, base)
+        fpj = row[f"flash_pj_{base}_wl"] + rf0["refresh_pj_per_bit"]
+        t_rf = t * (1.0 + rf0["program_time_share"])  # planes also busy programming
+        T = max(t_rf, power_floor_s(sensed, dram, fpj, POWER_W[pk]))
+        rf = refresh_summary(pages, sensed / T, stored, cfg.tR_us, base)
+        row[f"flash_pj_{end}"] = fpj
+        row[f"T_{end}_s"] = T
+        row[f"refresh_interval_s_{end}"] = rf["refresh_interval_s"]
+        row[f"program_share_{end}"] = rf["program_time_share"]
+        row[f"wear_hours_{end}"] = rf["hours_of_generation_to_wear_out"]
     for pk, pw in POWER_W.items():
         row[f"pj_needed_20ms_{pk}"] = pj_needed(sensed, dram, pw)
     return row
@@ -302,15 +323,18 @@ def report(rows: list[dict]) -> str:
          f"- DRAM 带宽 {PHONE_DRAM_GBPS:g} GB/s，闪存到 SoC 的向量 I/O {PHONE_IO_GBPS:g} GB/s",
          "- 乐观 = 阵列低端 + 6 W；中间 = 阵列中间 + 3.5 W；悲观 = 阵列高端 + 2.2 W；"
          "加“字线”的三端再用上字线四条优化（连读不放电、导通电压 3.5 V、2 个子块、泵 0.6、"
-         "电荷回收 0.3）；旋钮 = 所有设计旋钮推到头、层数保持 300 + 6 W（目标，不是器件）", ""]
+         "电荷回收 0.3）；加“刷新”的三端再加上读干扰的刷新（`hbf_sim/read_disturb.py`：刷新前读 480 万 / "
+         "100 万 / 10 万次，写加擦 0.44 / 0.7 / 1.06 nJ/bit，写一页 200 µs）；"
+         "旋钮 = 所有设计旋钮推到头、层数保持 300 + 6 W（目标，不是器件）", ""]
     L += [f"- {k}: {v}" for k, v in SOURCES.items()]
     L += ["", "## 查过但没找到的", ""] + [f"- {x}" for x in NOT_FOUND]
     L += ["", "## 每种组合", "",
           "| 组合 | die 数 | SLC TB | 只看 die（ms） | 感测 GB/token | DRAM GB/token | "
           "连读页数 | 每 bit 能耗（pJ，乐观 / 中间 / 悲观） | 加字线（pJ） | 旋钮（pJ） | "
-          "乐观 / 中间 / 悲观（ms） | 加字线（ms） | 旋钮（ms） | "
+          "乐观 / 中间 / 悲观（ms） | 加字线（ms） | 加字线和刷新（pJ） | 加字线和刷新（ms） | "
+          "中间刷新间隔（分钟） | 旋钮（ms） | "
           "20 ms 需要的闪存能耗（pJ/bit，6 W / 3.5 W） |",
-          "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+          "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in sorted(rows, key=lambda r: (r["n_dies"], r["T_opt_s"])):
         L.append(f"| {r['scenario']} | {r['n_dies']} | {r['flash_TB']:.2f} | "
                  f"{r['T_sim_s'] * 1e3:.0f} | {r['sensed_GB']:.1f} | {r['dram_GB']:.1f} | "
@@ -321,6 +345,10 @@ def report(rows: list[dict]) -> str:
                  f"{r['T_opt_s'] * 1e3:.0f} / {r['T_mid_s'] * 1e3:.0f} / "
                  f"{r['T_pess_s'] * 1e3:.0f} | {r['T_opt_wl_s'] * 1e3:.0f} / "
                  f"{r['T_mid_wl_s'] * 1e3:.0f} / {r['T_pess_wl_s'] * 1e3:.0f} | "
+                 f"{r['flash_pj_opt_rf']:.1f} / {r['flash_pj_mid_rf']:.1f} / "
+                 f"{r['flash_pj_pess_rf']:.1f} | {r['T_opt_rf_s'] * 1e3:.0f} / "
+                 f"{r['T_mid_rf_s'] * 1e3:.0f} / {r['T_pess_rf_s'] * 1e3:.0f} | "
+                 f"{r['refresh_interval_s_mid_rf'] / 60:.0f} | "
                  f"{r['T_knobs_s'] * 1e3:.0f} | "
                  f"{_pj(r['pj_needed_20ms_high'])} / {_pj(r['pj_needed_20ms_mid'])} |")
     return "\n".join(L) + "\n"

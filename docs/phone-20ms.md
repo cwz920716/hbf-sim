@@ -7,6 +7,82 @@
 完整结果在 `results/phone_target.md` 和 `results/phone_target.csv`，代码在
 `hbf_sim/phone_target.py`，命令是 `python -m hbf_sim phone-target`。
 
+## 2026-12-23（读干扰）：刷新前能读多少次，刷新要花多少
+
+用户要查读干扰（read disturb）的上限（“查读干扰上限”）。每读一页，同一个 block 里其他单元都要承受一次
+导通电压；读够了次数，就得把 block 的数据搬到别处再擦掉，这叫刷新（refresh，也叫 read reclaim）。这一节
+把查到的上限换成刷新的代价，加进手机结果。代码在 `hbf_sim/read_disturb.py`，结果仍在
+`results/phone_package.md`，结尾有 `加字线和刷新` 几列。
+
+**结论：查到的上限从 1 万到 480 万次，差了两个数量级，没有一个是 3D NAND pSLC 的实测。按 100 万次（中间），
+刷新只多 0.4 pJ/bit，手机 K2 从 91 ms 变成 104 ms/token，block 约两小时刷新一次，寿命不是问题。按 10 万次
+（悲观），刷新比读本身还贵（多 6 到 7 pJ/bit），plane 有约 40% 的时间在写，K2 变成 0.57 s。按 1 万次
+（寿命末期），这个方案跑不起来。所以这个数是现在最该先测的。**
+
+| 情形 | 刷新前读次数 | 写加擦能耗 | 每 bit 多出 | 32 颗读优化 die | 16 颗 die |
+| --- | --- | --- | --- | --- | --- |
+| 乐观 | 480 万 | 0.44 nJ/bit | 约 0.05 pJ | 34 ms（不变） | 165 ms（不变，卡在 die） |
+| 中间 | 100 万 | 0.7 nJ/bit | 约 0.4 pJ | 104 ms（原来 91 ms） | 226 ms（原来 216 ms） |
+| 悲观 | 10 万 | 1.06 nJ/bit | 约 6 到 7 pJ | 573 ms（原来 272 ms） | 673 ms（原来 453 ms） |
+| 寿命末期 | 1 万 | | 约 60 pJ | 跑不起来 | 跑不起来 |
+
+表里的毫秒数都已含字线优化（上一节的“加字线”）。悲观那行，写占掉约 40% 的 plane 时间，模型按“只看 die
+的时间乘以 1.4”算，是粗估。
+
+### 查到的上限
+
+| 数 | 是什么 | 出处 |
+| --- | --- | --- |
+| 约 100 万次 | SLC 刷新前读次数的经验值（MLC 约 10 万） | [Micron，Cooke 2007](https://cushychicken.github.io/assets/cooke_inconvenient_truths.pdf) |
+| 25 万到 480 万次 | 平面 SLC 和 MLC 芯片开始出现读干扰错误的读次数 | [Grupp 等 MICRO 2009](https://cmrr-star.ucsd.edu/static/pubs/flash_characterization.pdf) |
+| 新片 10 万次，寿命末期 1 万次 | 工业 SLC 的刷新阈值 | [Swissbit 可靠性资料](https://sc-c.digikeyassets.com/-/media/Images/Product%20Highlights/S/Swissbit/Memory%20Storage%20Solutions/pdf/swissbit-reliability-data-integrity.pdf) |
+| 10 万到 100 万次；自己模拟的首次触发中位 421 万次 | SLC 做成 HBF 的刷新间隔（引 Oliveira 2026 和 Cai 2015）；模拟是 ECC 纠 3 个错、到 2 个错就刷新 | [HBFresh，Zhu 等 2026](https://arxiv.org/abs/2611.36929) |
+| 比 2Y nm 平面弱 96.7% | 3D 电荷俘获（charge trap）MLC，30 到 40 层，读 90 万次的例子 | [Luo 等 SIGMETRICS 2018](https://www.pdl.cmu.edu/PDL-FTP/NVM/18sigmetrics_3dflash.pdf) |
+| 低于 4 万次 | TLC（转引 Ha 等 2016） | [Li 等 ACM TODAES 2020](https://bgerofi.github.io/papers/jli-DAES20.pdf) |
+
+乐观取 Grupp 的上端 480 万；中间取 Micron 和 Grupp 都落在的 100 万；悲观取 Swissbit 新片的 10 万；寿命末期
+取 Swissbit 的 1 万。Luo 2018 说 3D 电荷俘获比平面弱很多，这偏向乐观一端，但那是 MLC、30 到 40 层，没有
+pSLC 的数。
+
+### 跟导通电压、温度、写擦次数的关系
+
+- **导通电压（pass voltage）：** [Cai 等 DSN 2015](https://arxiv.org/abs/1805.03283)（2Y nm 平面 MLC）里，读 10 万次时
+  导通电压降 2%，原始误码率（RBER）能降一半；在那颗芯片上最多安全降 4%。上一节把 pSLC 的导通电压从 5 V
+  降到 3.5 V，方向上对读干扰有利，降了多少上限没有数。
+- **温度：** [Chen 等 Micromachines 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8538043/)（64 层 3D 电荷俘获 TLC，
+  读 3000 次）发现低温时读干扰明显更重，-25 °C 以下尤其；70 °C 时部分恢复。手机在冬天户外会更差，没有量化。
+- **写擦次数（P/E cycles）：** Swissbit 的阈值从新片 10 万次降到寿命末期 1 万次；Li 等 2020 拟合的误码率随写擦
+  次数和读次数一起上升。磨损越多，上限越低，刷新越勤，形成正反馈。
+
+### 刷新的代价怎么算
+
+- **一个 block 每秒读多少次：** 如果把常读的数据（共享专家、注意力）和少读的路由专家混着放，每个 block
+  看到的是平均读速率：每块页数 × 每秒感测字节 ÷ 存的字节。每块页数 = 层数 × 子块数，加了字线优化后是
+  300 × 2 = 600。32 颗读优化 die 在 34 ms/token 时约 400 次/秒，104 ms 时约 130 次/秒。
+- **不混着放会怎样：** 一个 block 全放每次都读的权重，每个 token 就要读满 600 次，按每秒约 10 个 token 就是
+  每秒约 6000 次，100 万次只要约 3 分钟。所以布局必须把常读的页摊到所有 block 里（常读的只占约 1%）。
+- **能耗：** 每读一页用掉 block 预算的 1 ÷ 上限，一次刷新要写满 600 页再擦一次，所以每 bit 多出
+  “600 × 写加擦能耗 ÷ 上限”。写加擦取 [Grupp 2009](https://cmrr-star.ucsd.edu/static/pubs/flash_characterization.pdf)
+  平面 SLC 的实测：写 0.41 到 1.01 nJ/bit，擦 0.011 到 0.093 nJ/bit。我们的读只有约 2.5 pJ/bit，所以写比读贵
+  几百倍，上限一低，刷新就压过读。
+- **写占的时间：** 每次读带来 600 ÷ 上限次写，写一页按 200 µs（占位）、读一页 3 µs 算。
+- **寿命：** 每小时生成刷新的次数 = 3600 × 读速率 ÷ 上限。pSLC 写擦寿命：[Swissbit N-26m2](https://www.farnell.com/datasheets/3398807.pdf)
+  （BiCS 3D TLC 当 pSLC）80 GB 盘写入寿命 1550 到 2900 TB，约 2 万到 3.6 万次整盘写；HBFresh 转引 Micron 用 10 万次。
+  中间（100 万次上限、3 万次写擦）约 6 万小时的连续生成才磨完；悲观（10 万次、2 万次写擦）约 2 万小时。
+  手机上每天生成几小时，都够用好几年。
+
+### 能做的
+
+- 布局把常读的页均匀摊开（上面说的混放），这是必须的。
+- 只刷新快出错的页而不是整块：HBFresh 用这个办法，比最好的固定阈值少写 19% 到 61% 的页。
+- 每块页数少一点：刷新代价跟每块页数成正比，小 block（上一节的少子块）对字线和刷新都有利。
+- 降低导通电压：对字线能耗和读干扰都有利。
+
+### 这次也没找到的
+
+- 3D NAND pSLC 的读干扰上限、它跟温度和写擦次数的具体关系。
+- 3D NAND pSLC 写一页的能耗和时间（用的是 2009 年平面 SLC 的能耗，时间是占位）。
+
 ## 2026-12-23（字线）：字线能耗能省多少
 
 用户问字线（wordline）能不能优化（“Wordline能不能优化”），然后要求算一下（“让线程算一下”）。这一节用
