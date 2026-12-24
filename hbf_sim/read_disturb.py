@@ -226,7 +226,9 @@ def phone_rows(csv_path: str) -> list[dict]:
     from .flash_energy import array_params
     from .phone_package import ENDS
 
-    rows = [r for r in csv.DictReader(open(csv_path)) if r["n_dies"] == "32"]
+    rows = list(csv.DictReader(open(csv_path)))
+    dies = 32 if any(r["n_dies"] == "32" for r in rows) else max(int(r["n_dies"]) for r in rows)
+    rows = [r for r in rows if int(r["n_dies"]) == dies]
     out = []
     for end, label in (("mid_wl", "中间"), ("opt_wl", "乐观")):
         b = min(rows, key=lambda r: float(r[f"T_{end}_s"]))
@@ -235,9 +237,9 @@ def phone_rows(csv_path: str) -> list[dict]:
         die = {"ro3": (16, 4096, 3.0), "ro5": (16, 4096, 5.0), "qlc": (6, 16384, 20.0)}[b["die"]]
         stored = 572.2472448e9 + (4.353306624e9 if b["p2"] == "True" else 0.0)
         out.append({
-            "label": f"{label} {float(b[f'T_{end}_s']) * 1e3:.0f} ms", "gain_end": end[:-3],
+            "label": f"{label} {dies} 颗 {float(b[f'T_{end}_s']) * 1e3:.0f} ms", "gain_end": end[:-3],
             "T_s": b[f"T_{end}_s"], "T_sim_s": b["T_sim_s"], "sensed_GB": b["sensed_GB"],
             "dram_GB": b["dram_GB"], "flash_pj": b[f"flash_pj_{end}"], "power": pk,
             "pages": pages_per_block(p.n_wl, p.sub_blocks), "stored_GB": stored / 1e9,
-            "prog_GBps": program_GBps(32, die[0], die[1]), "tR_us": die[2]})
+            "prog_GBps": program_GBps(dies, die[0], die[1]), "tR_us": die[2]})
     return out
