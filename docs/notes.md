@@ -9,6 +9,24 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-24（推理时不写）: 刷新能不能全放到充电时（探索性，不评判）
+
+### 本次结束时的状态
+
+- 分支 `milestone/phase2-no-write-refresh`，基于 `milestone/phase2-read-disturb`（PR #11）。用户说“但我们不写”，然后“让线程算一下”。
+- `read_disturb.py` 加调读参考电压、容错放大、夜里刷新的模型；新命令 `python -m hbf_sim read-disturb` 写 `results/read_disturb.md`。
+- 结果（未校准）：91 ms/token 时每天每用 1 小时，每 block 约读 54 万次；有效上限比这大就能全放到夜里。整包重写约 41 分钟、1.4 Wh。
+
+### 决定
+
+| # | 决定 | 理由 | 状态 |
+| --- | --- | --- | --- |
+| D76 | 调读电压的放大 = 1 + 余量 ÷ 0.27 V，余量 0.15 / 0.5 / 1.0 V 占位 | HBFresh 的漂移速率和触发点；按线性漂移，偏保守 | proposed |
+| D77 | 容错放大 1 / 2 / 4 倍占位，等比特翻转注入研究 | 误码率随读次数线性（Cai 2015），没有 INT4 大模型的实测 | proposed |
+| D78 | 推理时零写入；夜里按闪存 2 W 重写，读次数按 block 记账、查表设参考电压 | 读次数是确定的，不需要试错重读 | proposed |
+
+---
+
 ## 2026-12-23（读干扰）: 刷新前能读多少次，刷新要花多少（探索性，不评判）
 
 ### 本次结束时的状态
