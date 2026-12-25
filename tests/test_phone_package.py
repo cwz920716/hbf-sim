@@ -32,6 +32,9 @@ def test_power_floor_never_shortens_a_token():
         assert r[f"flash_pj_{e}_wl"] < r[f"flash_pj_{e}"]
         assert r[f"T_{e}_s"] >= r[f"T_{e}_wl_s"] >= r["T_sim_s"]
     assert r["hold_pages"] >= 1
+    for e in ("opt", "mid", "pess"):
+        assert r[f"flash_pj_{e}_rf"] > r[f"flash_pj_{e}_wl"]
+        assert r[f"T_{e}_rf_s"] >= r[f"T_{e}_wl_s"]
 
 
 def test_bytes_breakdown_adds_up():

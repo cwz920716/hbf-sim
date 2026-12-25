@@ -9,6 +9,24 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-23（读干扰）: 刷新前能读多少次，刷新要花多少（探索性，不评判）
+
+### 本次结束时的状态
+
+- 分支 `milestone/phase2-read-disturb`，基于 `milestone/phase2-wordline`（PR #10）。用户说“查读干扰上限”。
+- 新增 `hbf_sim/read_disturb.py` 和 `tests/test_read_disturb.py`；`phone_package.py` 加“乐观/中间/悲观加字线和刷新”三端，刷新能耗加进每 bit 能耗，写占的时间按比例加到只看 die 的时间上。
+- 结果（未校准）：上限 480 万 / 100 万 / 10 万次时，32 颗读优化 die 34 / 104 / 573 ms；1 万次跑不起来。
+
+### 决定
+
+| # | 决定 | 理由 | 状态 |
+| --- | --- | --- | --- |
+| D73 | 刷新前读次数取 480 万 / 100 万 / 10 万（乐观、中间、悲观），寿命末期 1 万只报告不进三端 | 查到的数：Grupp 2009 上端、Micron 经验值和 Grupp、Swissbit 新片和末期；没有 3D pSLC 实测 | proposed |
+| D74 | 刷新能耗按每读一页摊 1 ÷ 上限次整块写擦算；写加擦取 Grupp 2009 平面 SLC 0.44 / 0.7 / 1.06 nJ/bit | 只有这份公开实测 | proposed |
+| D75 | 假设布局把常读的页均匀摊到所有 block | 不摊的话，常读 block 几分钟就要刷新一次 | proposed |
+
+---
+
 ## 2026-12-23（字线）: 字线能耗能省多少（探索性，不评判）
 
 ### 本次结束时的状态
