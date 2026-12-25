@@ -13,14 +13,16 @@ It is a first-order capacitive model, not a circuit simulation.
   (``bl_len_mm x c_wire``) plus the drains of the strings on that bitline (``c_drains``).
 - Cell current while sensing: about half the strings conduct ``i_cell`` for ``t_sense``.
 - Wordlines: every wordline of the selected block except the one read goes to ``v_pass``, and
-  back to ground after the read (``hold`` reads share one ramp when they hit the same block).
-  Each wordline plate's capacitance grows with the bitlines it crosses, so per bitline it is
-  ``sub_blocks x c_cell``. The charge comes from a pump of efficiency ``eta``:
-  ``N_WL x sub_blocks x c_cell x v_pass^2 / eta`` per bit.
+  back to ground after the read. Each wordline plate's capacitance grows with the bitlines it
+  crosses, so per bitline it is ``sub_blocks x c_cell``. The charge comes from a source of
+  efficiency ``eta`` (an on-die pump, or an outside rail): one ramp costs
+  ``(N_WL - 1) x sub_blocks x c_cell x v_pass^2 / eta`` per bit, less the fraction ``recycle``
+  taken back from the previous block's wordlines. ``hold`` reads in one block share one ramp;
+  each read after the first still raises one wordline (the one read before) to ``v_pass``.
 - Sense amplifier and page-buffer latch: ``e_sa`` per bitline.
 
 **Periphery (paid per die, per unit time):** fitted to the only public datasheet with read
-current per plane count (``DATASHEET``). Its current is about ``22 mA + 11 mA per plane``. The
+current per plane count (``DATASHEET``). Its current is about ``27.5 mA + 9.9 mA per plane``. The
 die-level part is a fixed power while a read runs. Of the per-plane part, what the array model
 above does not explain is taken as bias current that runs for the whole ``tR``, so it scales
 with ``tR``. Both are assumptions; a die with a shorter tR pays less of both.
@@ -69,19 +71,28 @@ class ArrayParams:
     c_cell_fF: float  # gate capacitance of one cell
     v_pass: float  # read pass voltage on unselected wordlines, V
     eta: float  # charge-pump efficiency
-    hold: int  # reads sharing one wordline ramp (1: ramp every read)
+    hold: float  # reads sharing one wordline ramp (1: ramp every read)
     e_sa_fJ: float  # sense amplifier and latch, per bitline
+    recycle: float = 0.0  # fraction of a ramp's charge taken from the previous block's wordlines
 
     @property
     def c_bl_pF(self) -> float:
         return self.bl_len_mm * 1e3 * self.c_wire_fF_um * 1e-3 + self.c_drains_pF
 
 
+def wordline_pj(p: ArrayParams) -> float:
+    """Wordline energy per bit: one ramp of the unselected wordlines per ``hold`` reads, and one
+    wordline raised for each read after the first."""
+    one = p.sub_blocks * p.c_cell_fF * 1e-3 * p.v_pass ** 2 / p.eta  # pJ per bit, one wordline
+    ramp = (p.n_wl - 1) * one * (1.0 - p.recycle)
+    return ramp / p.hold + one * (1.0 - 1.0 / p.hold)
+
+
 def array_breakdown(p: ArrayParams) -> dict:
     """pJ per bit sensed, by part."""
     bl = p.c_bl_pF * p.v_bl * p.v_dd  # pF x V x V = pJ
     cell = 0.5 * p.i_cell_nA * 1e-9 * p.v_dd * p.t_sense_us * 1e-6 * 1e12
-    wl = (p.n_wl - 1) * p.sub_blocks * p.c_cell_fF * 1e-3 * p.v_pass ** 2 / p.eta / p.hold
+    wl = wordline_pj(p)
     sa = p.e_sa_fJ * 1e-3
     return {"bitline": bl, "cell_current": cell, "wordline": wl, "sense_amp": sa,
             "array": bl + cell + wl + sa}
@@ -100,10 +111,66 @@ ARRAY = {
                         v_pass=6.0, eta=0.3, hold=1, e_sa_fJ=325),
 }
 
-# One set of changes that brings the total near what 20 ms in 6 W needs; each is a design
-# choice with no device behind it.
-KNOBS = replace(ARRAY["mid"], bl_len_mm=1.0, c_drains_pF=0.1, v_bl=0.3, v_dd=1.0, n_wl=128,
-                v_pass=3.5, eta=0.5, hold=4, e_sa_fJ=100)
+# PR #9's set of knobs. Its 128 layers cut a die's capacity to 128/300 of the die points',
+# which the phone package then cannot hold (see LAYERS_CAPACITY); kept for comparison only.
+KNOBS_PR9 = replace(ARRAY["mid"], bl_len_mm=1.0, c_drains_pF=0.1, v_bl=0.3, v_dd=1.0, n_wl=128,
+                    v_pass=3.5, eta=0.5, hold=4, e_sa_fJ=100)
+
+# The wordline levers (asked for on 2026-12-23, "Wordline能不能优化"). ``hold`` is set per die
+# from the layout: the pages one plane reads of one expert in a row (``phone_package``).
+# WL_REAL: what looks reachable without new device physics. WL_AGGR: the far end of each.
+WL_REAL = {"v_pass": 3.5, "sub_blocks": 2, "eta": 0.6, "recycle": 0.3}
+WL_AGGR = {"v_pass": 2.6, "sub_blocks": 1, "eta": 0.8, "recycle": 0.5}
+BITLINE_KNOBS = {"bl_len_mm": 1.0, "c_drains_pF": 0.1, "v_bl": 0.3, "v_dd": 1.0, "e_sa_fJ": 100}
+
+
+def knobs(hold: float) -> ArrayParams:
+    """Every knob at its far end, layers kept at the mid point's 300 so capacity holds."""
+    return replace(ARRAY["mid"], hold=hold, **BITLINE_KNOBS, **WL_AGGR)
+
+
+def with_wordline(end: str, hold: float, levers: dict = WL_REAL) -> ArrayParams:
+    """An array end with the wordline levers applied (a lever never makes an end worse)."""
+    p = ARRAY[end]
+    lv = {k: (min(v, getattr(p, k)) if k in ("v_pass", "sub_blocks") else
+              max(v, getattr(p, k))) for k, v in levers.items()}
+    return replace(p, hold=max(hold, p.hold), **lv)
+
+
+# Capacity of a die relative to the die points, if those are 300-layer dies (my placeholder):
+# a shorter string with the same die area holds proportionally less.
+def layers_capacity(n_wl: int, ref: int = 300) -> float:
+    return n_wl / ref
+
+
+# Each wordline lever on its own, from the mid point (hold in pages per expert visit).
+WL_LEVERS = [
+    ("连读不放电（Vpass hold）", "一个专家在一个 plane 上每阶段连读（L1：读优化 die 32 颗 6 页）", {"hold": 6}),
+    ("连读不放电（Vpass hold）", "两个阶段的 block 同时保持（非标准块译码）：12 页", {"hold": 12}),
+    ("连读不放电（Vpass hold）", "专家整块放一颗 die（L3：约 43 页，但时间从 29 ms 变成 74 ms）", {"hold": 43}),
+    ("降低导通电压（lower V_pass）", "5 V 降到 4 V", {"v_pass": 4.0}),
+    ("降低导通电压（lower V_pass）", "5 V 降到 3.5 V", {"v_pass": 3.5}),
+    ("降低导通电压（lower V_pass）", "5 V 降到 2.6 V（65 nm 平面短串的演示值）", {"v_pass": 2.6}),
+    ("缩短串（shorter string）", "300 层降到 200 层", {"n_wl": 200}),
+    ("缩短串（shorter string）", "300 层降到 128 层", {"n_wl": 128}),
+    ("小 block（fewer sub-blocks）", "每块字线板 4 个子块降到 2 个", {"sub_blocks": 2}),
+    ("小 block（fewer sub-blocks）", "降到 1 个", {"sub_blocks": 1}),
+    ("电荷泵（charge pump）", "效率 0.4 提到 0.6（键合 CMOS 上的泵）", {"eta": 0.6}),
+    ("外部供电（outside rail）", "V_pass 直接取自手机电池或 PMIC，效率约 0.8", {"eta": 0.8}),
+    ("电荷回收（charge recycling）", "上一个 block 的字线电荷倒 30% 给下一个", {"recycle": 0.3}),
+    ("电荷回收（charge recycling）", "两组等电容平分电荷的上限 50%", {"recycle": 0.5}),
+]
+
+
+def wordline_lever_table() -> list[tuple[str, str, float, float]]:
+    """(lever, change, wordline pJ/bit, array pJ/bit) for each lever alone from the mid point."""
+    base = ARRAY["mid"]
+    rows = [("中间值（无优化）", "300 层、V_pass 5 V、4 个子块、泵 0.4", wordline_pj(base),
+             array_breakdown(base)["array"])]
+    for name, change, kw in WL_LEVERS:
+        p = replace(base, **kw)
+        rows.append((name, change, wordline_pj(p), array_breakdown(p)["array"]))
+    return rows
 KNOB_LIST = [
     ("位线分段（bitline segmentation）", "bl_len_mm", 1.0, "位线长 3 mm 降到 1 mm，C_BL 约降到 1/3"),
     ("挂的串少（fewer strings per bitline）", "c_drains_pF", 0.1, "漏极电容 0.35 降到 0.1 pF"),
@@ -131,7 +198,12 @@ PARAM_SOURCES = [
     ("读导通电压（V_pass）", "4.5 / 5 / 6 V", "FlashPower 默认 4.5 V；Ko 等 2026 用 4 和 5 V"),
     ("电荷泵效率", "0.6 / 0.4 / 0.3", "占位；没找到 3D NAND 读电压泵的公开效率"),
     ("感测放大器和锁存", "100 / 325 / 325 fJ 每条位线", "Ko 等 2026 假设 325 fJ"),
-    ("外围（periphery）", "固定约 22 mA，每 plane 约 11 mA", "由 Frontgrade 数据手册 1 / 2 / 4 plane 的读电流拟合；每 plane 部分里阵列模型解释不了的，当作整个 tR 都在耗的偏置电流"),
+    ("连读页数（hold）", "按布局：读优化 3 µs die 32 颗 6 页，QLC 16 颗 8 页、32 颗 4 页", "模拟器 L1 布局（`layout.build_plan`）里一个 plane 每阶段连着读一个专家的页数；模拟器先读完所有专家的阶段 A 再读阶段 B，所以每个专家要升压两次"),
+    ("字线一次升压的开关代价", "每页多充一条字线", "我的模型：连读时只有上一页选中的那条字线要升回 V_pass"),
+    ("子块数降低的面积代价", "没量化", "占位：每块字线板跨的子块少了，要多挖隔离槽（slit），密度下降，没找到数"),
+    ("电荷回收比例", "0.3 / 上限 0.5", "两组等电容平分电荷，最多省一半；0.3 是占位"),
+    ("外部供电效率", "0.8", "占位：V_pass 不超过电池电压（约 3.4 到 4.4 V）时可直接从电池轨充，效率约 V_pass / V_bat"),
+    ("外围（periphery）", "固定约 27.5 mA，每 plane 约 9.9 mA", "由 Frontgrade 数据手册 1 / 2 / 4 plane 的读电流拟合；每 plane 部分里阵列模型解释不了的，当作整个 tR 都在耗的偏置电流"),
 ]
 
 
@@ -154,12 +226,24 @@ def periphery_pj_per_bit(planes: int, page_bytes: int, tR_us: float,
             "plane_total_at_datasheet": plane_total}
 
 
-def per_bit(end: str, planes: int, page_bytes: int, tR_us: float) -> dict:
+def array_params(end: str, hold: float = 1.0) -> ArrayParams:
+    """``low``/``mid``/``high`` as they are; ``low_wl``/``mid_wl``/``high_wl`` with WL_REAL;
+    ``knobs`` with everything at its far end; ``knobs_pr9`` as in PR #9."""
+    if end == "knobs":
+        return knobs(hold)
+    if end == "knobs_pr9":
+        return KNOBS_PR9
+    if end.endswith("_wl"):
+        return with_wordline(end[:-3], hold)
+    return ARRAY[end]
+
+
+def per_bit(end: str, planes: int, page_bytes: int, tR_us: float, hold: float = 1.0) -> dict:
     """Array plus periphery, pJ per bit sensed, for one end of the range or the knobs."""
-    p = KNOBS if end == "knobs" else ARRAY[end]
+    p = array_params(end, hold)
     a = array_breakdown(p)
     per = periphery_pj_per_bit(planes, page_bytes, tR_us)
-    scale = KNOB_PERIPH_SCALE if end == "knobs" else 1.0
+    scale = KNOB_PERIPH_SCALE if end.startswith("knobs") else 1.0
     out = {**a, "die_fixed": per["die_fixed"] * scale, "plane_bias": per["plane_bias"] * scale}
     out["periphery"] = out["die_fixed"] + out["plane_bias"]
     out["total"] = out["array"] + out["periphery"]

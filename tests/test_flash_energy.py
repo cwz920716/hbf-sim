@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import pytest
 
+from dataclasses import replace
+
 from hbf_sim.flash_energy import (ARRAY, DATASHEET, array_breakdown, datasheet_pj_per_bit,
-                                  knob_steps, per_bit, periphery_pj_per_bit)
+                                  knob_steps, per_bit, periphery_pj_per_bit, wordline_lever_table,
+                                  wordline_pj)
 
 
 def test_parts_add_up_and_order():
@@ -30,3 +33,23 @@ def test_shorter_tr_pays_less_periphery():
 def test_knobs_reach_the_target_band():
     assert knob_steps()[-1][2] < 0.8
     assert per_bit("knobs", 16, 4096, 3.0)["total"] < 0.8
+
+
+def test_hold_shares_one_ramp():
+    p = ARRAY["mid"]
+    one = p.sub_blocks * p.c_cell_fF * 1e-3 * p.v_pass ** 2 / p.eta
+    assert wordline_pj(p) == pytest.approx((p.n_wl - 1) * one)
+    h = replace(p, hold=6)
+    assert wordline_pj(h) == pytest.approx((p.n_wl - 1) * one / 6 + one * 5 / 6)
+    assert wordline_pj(replace(p, recycle=0.5)) == pytest.approx(wordline_pj(p) / 2)
+
+
+def test_every_wordline_lever_helps():
+    rows = wordline_lever_table()
+    base = rows[0][2]
+    assert all(r[2] < base for r in rows[1:])
+
+
+def test_wordline_ends_beat_plain_ends():
+    for e in ("low", "mid", "high"):
+        assert per_bit(e + "_wl", 16, 4096, 3.0, 6)["total"] < per_bit(e, 16, 4096, 3.0)["total"]

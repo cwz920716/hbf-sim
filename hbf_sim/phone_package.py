@@ -34,6 +34,7 @@ from pathlib import Path
 
 from .config import make_config
 from .flash_energy import per_bit
+from .layout import build_plan
 from .explore import INT4_DRAM_BYTES, configure, p2_flash_bytes, simulate
 from .phone_target import CACHE_GB, PRESET, Scenario, min_dies
 from .placeholders import UNCALIBRATED
@@ -73,7 +74,10 @@ PHONE_IO_GBPS = 4.64  # UFS 4.1 maximum data rate (Kioxia UFS 4.1); the preset's
 
 # The ends reported: (flash_energy end, power key). "knobs" is the array with every design knob
 # of ``flash_energy.KNOB_LIST`` applied: a target, not a device.
+# "_wl" ends add the four wordline levers of ``flash_energy.WL_REAL`` (asked for on 2026-12-23,
+# "Wordline能不能优化"); "knobs" has every knob at its far end, layers kept at 300.
 ENDS = {"opt": ("low", "high"), "mid": ("mid", "mid"), "pess": ("high", "low"),
+        "opt_wl": ("low_wl", "high"), "mid_wl": ("mid_wl", "mid"), "pess_wl": ("high_wl", "low"),
         "knobs": ("knobs", "high")}
 
 SOURCES = {
@@ -111,6 +115,9 @@ SOURCES = {
         "https://cseweb.ucsd.edu/~swanson/papers/TransOnCAD2013.pdf",
     "Ko et al. 2026 (V-NAND CIM model: 0.1 fF/um, 3 fF/um2, 5 V, 325 fJ)":
         "https://pmc.ncbi.nlm.nih.gov/articles/PMC13109473/",
+    "Cai et al. DSN 2015, read disturb vs V_pass (2Y nm planar MLC)": "https://arxiv.org/abs/1805.03283",
+    "SanDisk US7606079, lower read pass voltage on unprogrammed wordlines":
+        "https://patents.google.com/patent/US7606079",
     "Snapdragon 8 Elite Gen 5 brief (LPDDR5X 5300 MHz, 24 GB, UFS 4.1)":
         "https://www.qualcomm.com/content/dam/qcomm-martech/dm-assets/documents/"
         "Snapdragon-8-Elite-Gen-5-product-brief.pdf",
@@ -128,6 +135,7 @@ NOT_FOUND = [
     "手机里闪存到 SoC 比 UFS 更快的链路：没有在售产品。UFS 5.0 规格是 10.8 GB/s，还没上市。",
     "能引用的“阵列感测 1 到 10 pJ/bit”：FlashPower、Ko 等 2026、Jang 等、NITRO、Tanzawa 2018 都只给公式或"
     "相对比例。3D NAND 位线、字线电容和读电压泵效率也没有公开实测值。",
+    "子块数减少的面积代价、pSLC 的读干扰上限和写一页的能耗：都没找到。",
 ]
 
 LEVER_SETS = {  # (spec, cache): from the most optimistic to none
@@ -217,8 +225,18 @@ def run_case(c: Case, moe_layers: int | None = 6):
     return simulate(cfg, lev, moe_layers), cfg
 
 
-def flash_pj(cfg, end: str) -> float:
-    return per_bit(end, cfg.planes, cfg.page_bytes, cfg.tR_us)["total"]
+def hold_pages(cfg, n_dies: int) -> float:
+    """Pages one plane reads of one expert in a row (one wordline ramp), in the config's layout:
+    the planes read every expert's phase A, then every expert's phase B, so each phase of each
+    expert is one run. Top-8 experts stand for any eight under L1, where all stripe alike."""
+    plan = build_plan(cfg.sizes, n_dies, cfg.planes, cfg.page_bytes, cfg.layout,
+                      list(range(1, cfg.sizes.model.top_k + 1)))
+    a, b = plan.pages_a, plan.pages_b
+    return float((a.sum() + b.sum()) / ((a > 0).sum() + (b > 0).sum()))
+
+
+def flash_pj(cfg, end: str, hold: float = 1.0) -> float:
+    return per_bit(end, cfg.planes, cfg.page_bytes, cfg.tR_us, hold)["total"]
 
 
 def evaluate(c: Case, moe_layers: int | None = 6) -> dict:
@@ -227,8 +245,9 @@ def evaluate(c: Case, moe_layers: int | None = 6) -> dict:
     row = {**asdict(c), "scenario": c.scenario.label, "min_dies_capacity": min_dies(c.scenario),
            "flash_TB": r["flash_TB"], "T_sim_s": t, "sensed_GB": sensed / 1e9,
            "dram_GB": dram / 1e9, "status": UNCALIBRATED}
+    hold = row["hold_pages"] = hold_pages(cfg, c.n_dies)
     for end, (fk, pk) in ENDS.items():
-        fpj = flash_pj(cfg, fk)
+        fpj = flash_pj(cfg, fk, hold)
         e = energy_per_token_J(sensed, dram, fpj)
         row[f"flash_pj_{end}"] = fpj
         row[f"E_token_J_{end}"] = e
@@ -282,21 +301,27 @@ def report(rows: list[dict]) -> str:
          f"- 持续功耗：{pw['high']:g} / {pw['mid']:g} / {pw['low']:g} W，全给内存（偏乐观）",
          f"- DRAM 带宽 {PHONE_DRAM_GBPS:g} GB/s，闪存到 SoC 的向量 I/O {PHONE_IO_GBPS:g} GB/s",
          "- 乐观 = 阵列低端 + 6 W；中间 = 阵列中间 + 3.5 W；悲观 = 阵列高端 + 2.2 W；"
-         "旋钮 = 所有设计旋钮都用上 + 6 W（目标，不是器件）", ""]
+         "加“字线”的三端再用上字线四条优化（连读不放电、导通电压 3.5 V、2 个子块、泵 0.6、"
+         "电荷回收 0.3）；旋钮 = 所有设计旋钮推到头、层数保持 300 + 6 W（目标，不是器件）", ""]
     L += [f"- {k}: {v}" for k, v in SOURCES.items()]
     L += ["", "## 查过但没找到的", ""] + [f"- {x}" for x in NOT_FOUND]
     L += ["", "## 每种组合", "",
           "| 组合 | die 数 | SLC TB | 只看 die（ms） | 感测 GB/token | DRAM GB/token | "
-          "每 bit 能耗（pJ，乐观 / 中间 / 悲观 / 旋钮） | 乐观 / 中间 / 悲观 / 旋钮（ms） | "
+          "连读页数 | 每 bit 能耗（pJ，乐观 / 中间 / 悲观） | 加字线（pJ） | 旋钮（pJ） | "
+          "乐观 / 中间 / 悲观（ms） | 加字线（ms） | 旋钮（ms） | "
           "20 ms 需要的闪存能耗（pJ/bit，6 W / 3.5 W） |",
-          "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+          "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in sorted(rows, key=lambda r: (r["n_dies"], r["T_opt_s"])):
         L.append(f"| {r['scenario']} | {r['n_dies']} | {r['flash_TB']:.2f} | "
                  f"{r['T_sim_s'] * 1e3:.0f} | {r['sensed_GB']:.1f} | {r['dram_GB']:.1f} | "
-                 f"{r['flash_pj_opt']:.1f} / {r['flash_pj_mid']:.1f} / {r['flash_pj_pess']:.1f} / "
-                 f"{r['flash_pj_knobs']:.2f} | "
+                 f"{r['hold_pages']:.0f} | "
+                 f"{r['flash_pj_opt']:.1f} / {r['flash_pj_mid']:.1f} / {r['flash_pj_pess']:.1f} | "
+                 f"{r['flash_pj_opt_wl']:.1f} / {r['flash_pj_mid_wl']:.1f} / "
+                 f"{r['flash_pj_pess_wl']:.1f} | {r['flash_pj_knobs']:.2f} | "
                  f"{r['T_opt_s'] * 1e3:.0f} / {r['T_mid_s'] * 1e3:.0f} / "
-                 f"{r['T_pess_s'] * 1e3:.0f} / {r['T_knobs_s'] * 1e3:.0f} | "
+                 f"{r['T_pess_s'] * 1e3:.0f} | {r['T_opt_wl_s'] * 1e3:.0f} / "
+                 f"{r['T_mid_wl_s'] * 1e3:.0f} / {r['T_pess_wl_s'] * 1e3:.0f} | "
+                 f"{r['T_knobs_s'] * 1e3:.0f} | "
                  f"{_pj(r['pj_needed_20ms_high'])} / {_pj(r['pj_needed_20ms_mid'])} |")
     return "\n".join(L) + "\n"
 
