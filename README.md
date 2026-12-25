@@ -23,6 +23,11 @@ approximated with placeholders) are in section 8 of the write-up, in
 [`docs/notes.md`](docs/notes.md) and in `results/speed_combos.md`. They go into the write-up
 only; the plan's scope is unchanged.
 
+**Phone at 20 ms per token (exploratory, not judged; in Chinese):** the fewest dies that bring
+the phone to about 50 tokens per second, for K2 and K2-phone, with an expert cache in DRAM and the
+earlier levers, are in [`docs/phone-20ms.md`](docs/phone-20ms.md) and `results/phone_target.md`
+（手机每秒 50 个 token 的最省组合，中文）.
+
 ## Use
 
 Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
@@ -37,6 +42,7 @@ Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
     python -m hbf_sim plot results             # writes results/plots/*.png
     python -m hbf_sim numerics                 # the numerical check of gate 6, printed
     python -m hbf_sim explore --out results    # exploratory speed levers toward 10x (not judged)
+    python -m hbf_sim phone-target --out results  # exploratory: fewest dies for 20 ms on the phone
 
 `sweep --reduced` runs the small version of each sweep that CI runs.
 
@@ -57,4 +63,5 @@ Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
 | `hbf_sim/numerics.py` | gate 6: computing on raw data, then correcting |
 | `hbf_sim/sweep.py`, `criteria.py`, `plots.py` | sweeps to CSV, the exit criteria, the plots |
 | `hbf_sim/explore.py` | exploratory, not judged: speed levers stacked toward a 10x faster token, with placement P2 and speculative decoding approximated by placeholders |
+| `hbf_sim/phone_target.py` | exploratory, not judged: the fewest dies for 20 ms per token on the phone, per scenario |
 | `results/` | the version-one sweep results, the criteria reports (plan section 4; revision 1 beside it), the plots, and the exploratory speed combinations (`speed_combos.*`) |

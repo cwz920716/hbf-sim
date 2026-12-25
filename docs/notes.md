@@ -9,6 +9,29 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-22: 手机 20 ms/token 的最省组合（探索性，不评判）
+
+### 本次结束时的状态
+
+- 分支 `milestone/phase2-phone-20ms`，基于 `milestone/phase2-writeup`。用户在 2026-12-22 问
+  “如何在手机上达到50”，看了回答后说“开线程扫一下”。
+- 新增：`hbf_sim/phone_target.py`、`python -m hbf_sim phone-target`、
+  `tests/test_phone_target.py`、`results/phone_target.{csv,md}`、`docs/phone-20ms.md`（中文）。
+- `hbf_sim/explore.py` 多了两个杠杆：`n_dies`（固定 die 数）和 `cache_GB`（DRAM 专家缓存）。
+  默认值不改变任何已有结果（`tests/test_explore.py` 仍然通过）。
+- 结果（未校准）：K2 最少 62 个读优化 die（2.13 TB SLC），而且要所有乐观假设；K2-phone 最少
+  7 个，假设最少的组合是 15 个（tR 3 µs + P2）。细节见 `docs/phone-20ms.md`。
+
+### 决定
+
+| # | 决定 | 理由 | 状态 |
+| --- | --- | --- | --- |
+| D59 | 手机 20 ms 的扫描只进探索，不进 plan 的范围和评判 | 跟 D57 对 10 倍探索的处理一致 | proposed |
+| D60 | 专家缓存跟 plane 同时算，每层按两边较长者最短来分命中 | 主芯片在 P2 下 DRAM 大多空闲；串行会低估缓存 | proposed |
+| D61 | 用固定 die 数搜索最少 die，而不是倍数 | 代价按 die 数排，倍数会跳过中间值 | proposed |
+
+---
+
 ## 2026-12-13 (night, later): the write-up
 
 ### State at end of session
