@@ -7,58 +7,99 @@
 完整结果在 `results/phone_target.md` 和 `results/phone_target.csv`，代码在
 `hbf_sim/phone_target.py`，命令是 `python -m hbf_sim phone-target`。
 
-## 2026-12-23：手机用 1T 标准 K2，先算手机放不放得下
+## 2026-12-23（重算）：手机用 1T 标准 K2，从头重新核对每个输入
 
 用户决定手机用标准 K2，不用缩小版（“那就用标准版本，不要缩小版”），所以下文 K2-phone 的
-结果只作对照，不再做它的层数和质量评估。随后用户要先算手机到底放不放得下（“那就先算这个”）：
-把 16 颗 die 的占位换成有出处的数，并把功耗算进去。代码在 `hbf_sim/phone_package.py`，命令是
-`python -m hbf_sim phone-package`，完整结果在 `results/phone_package.md`。
+结果只作对照。随后用户要先算手机放不放得下、功耗够不够（“那就先算这个”），看完第一版后又要
+求“重算一遍，从头开始”：每个输入都重新找出处，不沿用第一版的结果。代码在
+`hbf_sim/phone_package.py`，命令是 `python -m hbf_sim phone-package`，完整结果在
+`results/phone_package.md`。
 
-**结论：在手机的封装和功耗限制下，K2 最快约 170 ms/token（约 6 token/s），这还是乐观估计；
-悲观时约 3.8 s/token。20 ms 差了一个数量级。** 两个限制都卡：
+**结论：在手机的封装和功耗限制下，K2 乐观约 170 ms/token（约 6 token/s），中间估计约
+0.56 s/token（约 1.8 token/s），悲观约 1.7 s/token（约 0.6 token/s）。20 ms 差了一个数量级
+以上。** 卡住的主要是功耗（power）：
 
-1. **封装（package）放不下读优化 die。** 手机只有一个存储封装，最多叠 16 颗 die。K2 光放下
-   就要 17 颗读优化 die，所以只能用大容量 QLC die 当 pSLC：16 颗 2 Tb QLC die 是 1.1 TB
-   pSLC，够放 K2，但每个 token 约 168 ms（P1 + 投机解码 + Zipf + 缓存，全乐观）。
-2. **功耗（power）也不够。** 每个 token 要从闪存阵列感测（sense）约 9 到 18 GB。即使按找到的
-   最低读能耗（read energy）8 pJ/bit，K2 到 20 ms 时闪存感测就要约 50 到 60 W，而手机持续
-   功耗（sustained power）只有约 6 W。手机里用 6 W 能做到的每个 token 时间约 140 到 200 ms，
-   跟 die 数关系不大。要在 6 W 下到 20 ms，闪存读能耗要降到约 0.4 到 0.8 pJ/bit，比找到的
-   最低值低 10 到 20 倍，而且 DRAM 流量要很小（P2）。
+1. **功耗。** 每个 token 要从闪存阵列感测（sense）约 9 到 18 GB（下一小节逐项推出）。按
+   找到的最低读能耗（read energy）10 pJ/bit，K2 到 20 ms 时闪存加 DRAM 要约 50 到 70 W，
+   手机整机持续功耗（sustained power）只有约 2 到 7 W。要在 6 W 下到 20 ms，闪存读能耗要
+   降到约 0.4 到 0.8 pJ/bit，比找到的最低值低 12 到 25 倍，而且 DRAM 流量要很小（P2）。
+2. **封装（package）。** 手机只有一个存储封装，公开过的最多 16 颗 die。K2 要 17 颗读优化
+   die，放不下，只能用 16 颗 2 Tb QLC 当 pSLC（1.1 TB），光看 die 约 165 ms/token。即使放
+   32 颗 die、光看 die 能到 29 ms，功耗也把它压回约 170 ms。
 
-| 情形 | 封装 die 上限 | 闪存读能耗 | 给内存的功耗 | K2 最快 | 那一行的组合 |
+| 情形 | 封装 die 上限 | 闪存读能耗 | 持续功耗（全给内存） | K2 最快 | 那一行的组合 |
 | --- | --- | --- | --- | --- | --- |
-| 乐观 | 16（一个封装） | 8 pJ/bit | 6 W | 168 ms（约 6 token/s） | 16 颗 QLC 当 pSLC，P1，投机（草稿免费），Zipf + 8 GB 缓存；功耗约 5 W，没超 |
-| 乐观，两个封装 | 32 | 8 pJ/bit | 6 W | 138 ms（约 7 token/s） | 32 颗 QLC，同上；功耗封顶 |
-| 只看 die，不管功耗 | 32 | — | — | 27 ms | 32 颗读优化 die（tR 3 µs），P2，全乐观；这时闪存要 33 到 408 W |
-| 悲观 | 16 | 102 pJ/bit | 3 W | 约 3.8 s（约 0.27 token/s） | 16 颗 QLC，P1，不用投机，均匀路由，无缓存；功耗封顶 |
+| 乐观 | 16 | 10 pJ/bit | 6 W | 166 ms（约 6 token/s） | 16 颗 QLC 当 pSLC，P1，投机（草稿免费），Zipf + 8 GB 缓存；功耗约 6 W，刚好到顶 |
+| 乐观，32 颗 die | 32 | 10 pJ/bit | 6 W | 167 ms | 同上，32 颗 QLC；光看 die 96 ms，被功耗压住 |
+| 中间 | 16 | 24 pJ/bit | 3.5 W | 559 ms（约 1.8 token/s） | 16 颗 QLC，P1，不用投机，Zipf + 8 GB 缓存（感测最少，8.5 GB） |
+| 悲观 | 16 | 50 pJ/bit | 2.2 W | 1.7 s（约 0.6 token/s）；最差的组合 3.3 s | 同中间那行 |
+| 只看 die，不管功耗 | 32 | — | — | 29 ms | 32 颗读优化 die（tR 3 µs），P2，全乐观；这时闪存加 DRAM 约 1.1 J/token |
 
-- 能耗两端都有出处，但差了 13 倍：8 pJ/bit 出自一篇 2026 年的 HBF 论文（引 2025 年 ISSCC
-  的 1 Tb 3D 闪存），102.4 pJ/bit 出自 2010 年的 FlashPower 模型。键合 CMOS 上每个 plane
-  直接算、不出 die 的感测能耗可能更低，但没有数据。**这是现在最关键、最没校准的数。**
-- 按 6 W 算偏乐观：主芯片、显示屏、键合 CMOS 里的乘加（MAC）计算都没算进去；DRAM 按
-  LPDDR5X 4 pJ/bit 算了。
-- P1 不用投机解码、或用了专家缓存时，DRAM 每个 token 要搬 4 到 10 GB，光 DRAM 能耗就超过
-  6 W × 20 ms（0.12 J），这些组合在任何闪存能耗下都到不了 20 ms。
+跟第一版比：乐观端没变（约 170 ms）；悲观端从 3.8 s 变成 1.7 到 3.3 s，因为 2010 年的
+102.4 pJ/bit 换成了数据手册算出的 50 pJ/bit，3 W 的占位换成了 2.2 W 的测量下限；新加了一个
+中间估计。
+
+### 每个 token 感测多少字节（逐项推）
+
+只按 K2 的形状算，不加任何手段。权重格式 INT4，每 32 个权重一个 16 bit 缩放，合 4.5 bit。
+
+| 项 | 怎么算 | 每 token |
+| --- | --- | --- |
+| 一个专家（expert） | 3 × 7168 × 2048 参数 × 4.5 bit | 24.77 MB |
+| 路由专家（routed） | 60 个 MoE 层 × top-8 × 24.77 MB | 11.89 GB |
+| 共享专家（shared） | 60 层 × 1 × 24.77 MB | 1.49 GB |
+| **P1 闪存感测** | 路由 + 共享 | **13.38 GB** |
+| 注意力（attention，MLA） | 61 层 × 1.011 亿参数 × 4.5 bit | 3.47 GB |
+| 第 0 层稠密 FFN | 3 × 7168 × 18432 × 4.5 bit | 0.22 GB |
+| LM head | 163840 × 7168 × 4.5 bit | 0.66 GB |
+| **P2 闪存感测** | P1 + 上面三项放进闪存 | **17.73 GB** |
+| KV cache（上下文 8192） | 61 层 × 1152 B × 8192 | 0.58 GB（在 DRAM） |
+| DRAM 每 token 读 | P1：INT4 的注意力、FFN、LM head 加 KV；P2：只有 KV | P1 4.93 GB，P2 0.58 GB |
+| DRAM 要放下 | P1 权重加 KV；再加 8 GB 专家缓存 | 4.93 GB；12.93 GB（手机 16 GB，放得下） |
+
+所以第一版说的“9 到 18 GB”是这样来的：
+
+- 上端约 18 GB 是 P2 不加手段（模拟器给 18.0 GB，比上表多 0.3 GB，因为每个 plane 按整页
+  读，最后一页读不满也要感测整页）。
+- 投机解码（speculative decoding，m = 4，α = 0.8）不减少每 token 的感测：一次过 5 个位置，
+  专家并集约 39 个，平均只确认约 3.36 个 token，所以 P1 反而升到约 16.4 GB。
+- 下端约 8.5 GB 是 Zipf 路由加 8 GB 缓存：热门专家留在 DRAM，感测降到 8.5 到 12.9 GB，
+  代价是 DRAM 每 token 多读 4 到 10 GB。
 
 ### 用到的数和出处
 
-| 数 | 值 | 出处 |
+| 数 | 值 | 出处和说明 |
 | --- | --- | --- |
-| 手机封装里叠的 die 数 | 16 | [Samsung 1TB eUFS（2019）](https://news.samsung.com/global/samsung-breaks-terabyte-threshold-for-smartphone-storage-with-industrys-first-1tb-embedded-universal-flash-storage)：16 层 512 Gb V-NAND，11.5 × 13.0 mm |
-| 宽松上限 | 32 | [Kioxia 32 颗 die 封装（2025）](https://www.kioxia.com/en-jp/business/topics/32die-assembly-technology-202509.html)：高不到 2 mm，用在 SSD，不是手机 |
-| 手机封装高度 | 约 1 mm | [Samsung UFS 4.0（2022）](https://www.cnx-software.com/2022/05/04/samsung-ufs-4-0-storage-4200-mb-s-read-speeds-1tb-capacity/)：13 × 11 × 1 mm |
+| 闪存读能耗（低） | 10 pJ/bit | Kioxia ISSCC 2025 的 1 Tb TLC（读能耗降 29%），经 [imec 综述](https://imec-publications.be/server/api/core/bitstreams/c6fc0f40-0432-486b-bbdc-fb85f4e470e8/content)转引约 10 pJ/bit。原文付费，[Kioxia 官网](https://www.kioxia.com/en-jp/rd/technology/topics/topics-83.html)只给相对值。**二手** |
+| 闪存读能耗（中） | 24 pJ/bit | [Frontgrade UT81NDQ512G8T 数据手册](https://www.frontgrade.com/sites/default/files/documents/datasheet-ut81ndq512g8t.pdf)（2022，4 Tb TLC，标注 B17A die）：SLC 模式 4 plane 读电流（ICC1）典型 66 mA × 3.3 V × tR 57 µs ÷ 64 KiB。我算的；只含阵列和 VCC，不含 I/O |
+| 闪存读能耗（高） | 50 pJ/bit | 同一份手册，单 plane：35 mA × 3.3 V × 57 µs ÷ 16 KiB。TLC 4 plane 约 31 pJ/bit |
+| 封装级对照 | 约 52 pJ/bit | [Samsung UFS 4.0](https://www.cnx-software.com/2022/05/04/samsung-ufs-4-0-storage-4200-mb-s-read-speeds-1tb-capacity/)：每 mA 6.0 MB/s，4200 MB/s 约 700 mA；按 2.5 V 估（我的假设）。含控制器和 I/O，所以比阵列高 |
+| DRAM 能耗 | 4 pJ/bit | [Micron LPCAMM2（LPDDR5X）技术简介](https://smtnet.com/library/files/upload/lpddr5x-camm2-technical-brief.pdf)，模组级 |
+| 持续功耗（高） | 6 W | [Notebookcheck（2025）](https://www.notebookcheck.net/Apple-iPhone-16-Pro-Max-outshines-Galaxy-S25-Ultra-in-gaming-efficiency-and-thermals-with-Wuthering-Waves-and-Genshin-Impact.957565.0.html) 转 Dame Tech 实测：iPhone 16 Pro Max、Galaxy S25 Ultra 玩游戏整机 5.4 到 7.2 W，表面 41 到 43 °C，没写测了多久 |
+| 持续功耗（中、低） | 3.5 W、2.2 W | [Electronics Cooling（2015）](https://www.electronics-cooling.com/2015/11/a-figure-of-merit-for-smart-phone-thermal-management/)，Chiriac 等（Qualcomm、Stanford）：表面温度上限 45 °C 时，普通手机能持续 2.2 W，加大均热板 3.5 W，理想均热 3.8 W。仿真加实机测量，年代较早 |
+| 封装 die 数 | 16（宽松 32） | [Samsung 1TB eUFS（2019）](https://news.samsung.com/global/samsung-breaks-terabyte-threshold-for-smartphone-storage-with-industrys-first-1tb-embedded-universal-flash-storage)：16 层 512 Gb；[Kioxia 32 颗 die 封装（2025）](https://www.kioxia.com/en-jp/business/topics/32die-assembly-technology-202509.html)：用在 SSD |
+| 封装尺寸 | 9.0 × 13.0 × 0.85 mm | [Kioxia UFS 4.1 1TB](https://www.kioxia.com/en-jp/business/memory/mlc-nand/ufs4.html)；die 数没公开 |
 | 手机最大存储 | 2 TB | [iPhone 17 Pro Max（2025）](https://www.macrumors.com/2025/09/09/iphone-17-lineup-starts-256gb-storage/) |
-| die 面积 | 1 Tb TLC 约 34 mm²，2 Tb QLC 约 54 mm²（由密度算） | Kioxia 第 10 代 [1 Tb TLC 29 Gb/mm²](https://www.kioxia.com/en-jp/rd/technology/topics/topics-83.html)、[2 Tb QLC 37.6 Gb/mm²](https://www.kioxia.com/en-jp/rd/technology/topics/topics-92.html)；都放得进 9 × 13 mm 的封装 |
-| 闪存读能耗（低） | 8 pJ/bit | [HBFWeave（arXiv 2611.39751）](https://arxiv.org/html/2611.39751) |
-| 闪存读能耗（高） | 102.4 pJ/bit | FlashPower（DATE 2010），经 [arXiv 2508.06978](https://arxiv.org/pdf/2508.06978) 引用 |
-| DRAM 能耗 | 4 pJ/bit | [Micron LPCAMM2（LPDDR5X）技术简介](https://smtnet.com/library/files/upload/lpddr5x-camm2-technical-brief.pdf) |
-| 手机持续功耗 | 约 6 W | [Wccftech（2025）](https://wccftech.com/new-results-show-smartphone-thermal-capabilities-have-hit-a-wall-in-cooling-chipsets/)，转述 Reddit 帖子，**出处弱** |
-| 给内存的功耗（悲观） | 3 W | 占位：6 W 的一半，其余给主芯片和屏幕 |
+| DRAM 带宽 | 84.8 GB/s（原占位 75） | [Snapdragon 8 Elite Gen 5 产品简介](https://www.qualcomm.com/content/dam/qcomm-martech/dm-assets/documents/Snapdragon-8-Elite-Gen-5-product-brief.pdf)：LPDDR5X 最高 5300 MHz，即 10.6 Gb/s；乘 64 bit 总线（我的假设）。iPhone 更低 |
+| DRAM 容量 | 16 GB（最高 24 GB） | 同一份简介：最高 24 GB；SK hynix 24 GB LPDDR5X 2023 年已量产 |
+| 闪存到 SoC 的向量 I/O | 4.64 GB/s（原占位 8） | [Kioxia UFS 4.1](https://www.kioxia.com/en-jp/business/memory/mlc-nand/ufs4.html) 最大速率 4640 MB/s；UFS 5.0 规格 10.8 GB/s，未上市 |
 
-- 成本只算到容量：K2 要 16 颗 2 Tb QLC die（4 TB 的 QLC 硅片），是现在最大手机存储（2 TB）
-  的两倍，约 870 mm² 硅片。零售价不代表器件成本，所以没有换算成钱。
-- 读优化 die（34.4 GB、16 plane）的面积和能耗没有真实器件对照，按占位值。
+- 数据手册的 tR 是 57 µs，比本设计的 pSLC（QLC 20 µs、读优化 5 或 3 µs）慢。如果读电流差不多，
+  tR 短一倍能耗就少一半，所以读优化 die 的能耗可能更低，但没有数据，没有算进去。
+- 持续功耗全给闪存和 DRAM，主芯片、显示屏和键合 CMOS 里的乘加（MAC）计算都没算，所以三端都
+  偏乐观。
+- 2010 年 FlashPower 的 102.4 pJ/bit 和转述 Reddit 的 6 W 已经不用了。
+
+### 查过但没找到的
+
+- **Kioxia ISSCC 2025 原文的读能耗绝对值**：IEEE Xplore 要付费，ResearchGate 没有全文，Kioxia
+  官网只给 29% 的相对值。
+- **200 层以上 die 的读电流**：Micron、Samsung、SK hynix、Kioxia 都不公开数据手册。能公开下载的
+  最新一份是上面 Frontgrade 那份，B17A 推测是 Micron 64 层。
+- **手机持续功耗的近期正式测量**：没找到近两年的论文；评测只给游戏时的整机功耗，不写测了多久。
+  TechPowerUp、ComputerBase、AnandTech 的相关页面抓不下来。
+- **UFS 4.1 封装里有几颗 die**：Kioxia、Samsung、SK hynix 的产品页都不写。
+- **手机里比 UFS 更快的闪存到 SoC 链路**：没有在售产品。
 
 ## 结论（2026-12-22，扫描最少 die 数）
 
@@ -126,14 +167,14 @@ DRAM 权重仍是 INT4。
 
 ## 为什么 K2 在手机上放不下
 
-- INT4 的 K2 专家权重约 560 GB。SLC 每个存储单元存 1 bit，QLC 存 4 bit，所以同一块硅片当
+- INT4（每 32 个权重一个 16 bit 缩放，合 4.5 bit）的 K2 专家权重约 572 GB。SLC 每个存储单元存 1 bit，QLC 存 4 bit，所以同一块硅片当
   SLC 用，容量只有当 QLC 用的四分之一。
 - 光是放下 K2 就要 17 个读优化 die（0.58 TB SLC），或者 9 个 2 Tb 的 QLC die 当 pSLC 用。
 - 到 20 ms 要 62 到 74 个读优化 die（2.1 到 2.5 TB SLC）。按 SLC 和 QLC 一比四算，这相当于
   8 到 10 TB QLC 的硅片（这是我的粗估，没算 die 面积差别）。现在高端手机的存储是 1 到 2 TB。
 - 手机的存储封装最多叠 16 个 die（2026-12-23 查到出处，见上文）。K2 的所有组合都远超这个，
   K2-phone 能到 20 ms 的 50 个组合里，有 15 个在 16 个以内。
-- 功耗 2026-12-23 补算了（见上文），比 die 数更紧。面积和成本仍只粗估。
+- 功耗 2026-12-23 补算并重算了（见上文），比 die 数更紧。面积和成本仍只粗估。
 
 ## DRAM 部分的占比
 
@@ -176,9 +217,9 @@ DRAM 权重仍是 INT4。
 - **投机解码**：接受率 α = 0.8，各位置独立路由；草稿免费是最乐观的情形。
 - **路由局部性**：Zipf s = 1 是合成的，K2 真实的路由局部性没量过。
 - **专家缓存**：假设手机 16 GB DRAM 里有 8 GB 能给缓存用。
-- **手机参数**：DRAM 75 GB/s、16 GB，向量 I/O 8 GB/s，主芯片 40 TOPS，都是占位。
+- **手机参数**：DRAM 75 GB/s、16 GB，向量 I/O 8 GB/s，主芯片 40 TOPS，都是占位。2026-12-23 重算时，`phone-package` 里 DRAM 带宽换成 84.8 GB/s、向量 I/O 换成 4.64 GB/s（有出处，见上文）；其余结果仍用占位。
 - **封装**：2026-12-23 换成有出处的 16 颗（见上文）。
-- **能耗和功耗**：闪存读能耗 8 到 102.4 pJ/bit（两端差 13 倍），手机持续功耗约 6 W（出处弱）。
+- **能耗和功耗**：2026-12-23 重算后，闪存读能耗 10 / 24 / 50 pJ/bit（低端是二手引用，中高端由2022 年数据手册的读电流算出），持续功耗 6 / 3.5 / 2.2 W（游戏实测和 2015 年热设计研究）。
 
 ## 可以接着决定的
 
