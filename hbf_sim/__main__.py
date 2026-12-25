@@ -65,6 +65,15 @@ def cmd_criteria(a) -> int:
     return 0
 
 
+def cmd_explore(a) -> int:
+    from .explore import explore
+    rows = explore(a.out, tuple(a.presets), moe_layers=a.moe_layers, workers=a.workers,
+                   reduced=a.reduced)
+    print(f"{len(rows)} configurations; wrote {Path(a.out) / 'speed_combos.csv'} and "
+          f"{Path(a.out) / 'speed_combos.md'}")
+    return 0
+
+
 def cmd_plot(a) -> int:
     from .plots import plot_all
     for p in plot_all(a.results, a.out):
@@ -113,6 +122,17 @@ def main(argv=None) -> int:
                    help="0: plan section 4 as written; 1: revision 1 beside it "
                         "(docs/criteria-r1.md)")
     c.set_defaults(fn=cmd_criteria)
+
+    e = sub.add_parser("explore", help="exploratory: stacked speed levers toward 10x "
+                                       "(placeholders, not judged)")
+    e.add_argument("--out", default="results")
+    e.add_argument("--presets", nargs="*", default=["phone", "drone", "car"],
+                   choices=sorted(presets()))
+    e.add_argument("--moe-layers", type=int, default=6,
+                   help="MoE layers simulated per pass, scaled to all (default 6)")
+    e.add_argument("--workers", type=int, default=None)
+    e.add_argument("--reduced", action="store_true", help="two combinations only, for CI")
+    e.set_defaults(fn=cmd_explore)
 
     p = sub.add_parser("plot", help="draw the plots from the CSVs")
     p.add_argument("results", nargs="?", default="results")

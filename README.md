@@ -17,6 +17,11 @@ phase. A revision of
 the criteria, kept apart from the plan, is judged beside it
 ([`docs/criteria-r1.md`](docs/criteria-r1.md), `results/criteria_r1.md`).
 
+**Exploration, not judged:** levers stacked toward a token ten times faster (lower `tR`, the
+read-optimized die, more dies, DRAM INT4, placement P2 and speculative decoding, the last two
+approximated with placeholders) are in [`docs/notes.md`](docs/notes.md) and
+`results/speed_combos.md`. They go into the write-up only; the plan's scope is unchanged.
+
 ## Use
 
 Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
@@ -30,6 +35,7 @@ Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
     python -m hbf_sim criteria results --revision 1 --out results/criteria_r1.md
     python -m hbf_sim plot results             # writes results/plots/*.png
     python -m hbf_sim numerics                 # the numerical check of gate 6, printed
+    python -m hbf_sim explore --out results    # exploratory speed levers toward 10x (not judged)
 
 `sweep --reduced` runs the small version of each sweep that CI runs.
 
@@ -49,4 +55,5 @@ Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
 | `hbf_sim/formulas.py` | the closed forms the gates check against |
 | `hbf_sim/numerics.py` | gate 6: computing on raw data, then correcting |
 | `hbf_sim/sweep.py`, `criteria.py`, `plots.py` | sweeps to CSV, the exit criteria, the plots |
-| `results/` | the version-one sweep results, the criteria reports (plan section 4; revision 1 beside it) and the plots |
+| `hbf_sim/explore.py` | exploratory, not judged: speed levers stacked toward a 10x faster token, with placement P2 and speculative decoding approximated by placeholders |
+| `results/` | the version-one sweep results, the criteria reports (plan section 4; revision 1 beside it), the plots, and the exploratory speed combinations (`speed_combos.*`) |
