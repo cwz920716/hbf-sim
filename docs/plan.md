@@ -7,10 +7,23 @@ car's second model, also checked against its published config. The items still o
 
 Phase 2 started on 2026-12-12. Version one of the simulator is in `hbf_sim/`, and its first
 results are in `results/`. They are uncalibrated, and the open items run at placeholder values
-(section 6). Under section 4's rules the results refute the claim as worded, because S3 and S4
-fail, and stop condition X3 triggers. `docs/notes.md` (2026-12-13) gives the numbers, the
-findings and the questions they raise. Neither the criteria nor the parameters were changed
-(section 8).
+(section 6).
+
+**Recorded result (2026-12-13), under section 4 as written:** the claim is **refuted**, because
+S3 and S4 fail with gates 1 to 6 passing, and stop condition **X3 triggers**. By the stop rule
+the next step is to write up what we have, and the next phase does not start. Section 4 is
+unchanged.
+
+At the user's request a revision of the criteria, **revision 1** (`docs/criteria-r1.md`), was
+written afterwards and kept apart from section 4. It is judged beside section 4 on the same runs
+(`results/criteria_r1.md`). Under it S1 to S4 hold, and X3 still triggers. It awaits the user's
+decision and does not change the recorded result. `docs/notes.md` (2026-12-13) gives:
+
+- the numbers and findings;
+- the public figures found for latches per plane and decode time;
+- the questions still open.
+
+Neither the parameters nor the simulator were changed (section 8).
 
 Revised 2026-12-11: the plan now centers on computing in flash. The question of the 2026-11-10
 draft, hiding HBF read latency with prefetch, survives only as the transfer baseline (section
@@ -372,7 +385,7 @@ HBF stacks beside an accelerator, not edge flash. Sources are to be found and ci
 | Die point and fill | per preset; K3 on the car: TLC, full (proposed) | the three die points; fill 1.0 and 0.5 | my assumption | uncalibrated |
 | `tR` (pSLC) | per die point | 3, 10, 20, 40 µs, plus 80 µs as a stress point | my assumption | uncalibrated |
 | `tR` distribution | lognormal, CV 0.2 | CV 0, 0.2, 0.5 | none published; as D5 | uncalibrated, assumption |
-| Latches per plane for sensed pages | 3 | 1, 2, 3, 5 | my assumption: pSLC frees latches that TLC reads need | uncalibrated |
+| Latches per plane for sensed pages | 3 | 1, 2, 3, 5 | my assumption: pSLC frees latches that TLC reads need. Public figures (notes, 2026-12-13): a sense latch and a cache latch in every NAND with cache read, and two or three more data latches in MLC or TLC dies | uncalibrated |
 | Planes allowed to sense at once, per die | all | all, half (a peak-current cap) | my assumption | uncalibrated |
 | Datapath ratio `β_p` | 0.5 | 0.25, 0.5, 1, 2 | design variable | n/a |
 | Flash I/O for vectors | 8 GB/s in total, 5 µs per transfer | 2, 5, 20 µs per transfer | my assumption | uncalibrated |
@@ -382,7 +395,7 @@ HBF stacks beside an accelerator, not edge flash. Sources are to be found and ci
 | Error clustering | independent | independent; 10× RBER on 10% of pages | my assumption | uncalibrated, assumption |
 | ECC code | BCH-class, hard decision | fixed; LDPC in version two | decided (item 7.7) | n/a |
 | Codeword size, `t` | 1 KB, `t` = 16 | 512 B, 1 KB, 2 KB; `t` = 8, 16, 32 | my assumption | uncalibrated |
-| Decoders per die, `t_dec` | 2, 2 µs | 1, 2, 4, 8; 0.5, 2, 10 µs (10 µs stands for a decoder in the controller) | my assumption | uncalibrated |
+| Decoders per die, `t_dec` | 2, 2 µs | 1, 2, 4, 8; 0.5, 2, 10 µs (10 µs stands for a decoder in the controller) | my assumption. Public figures (notes, 2026-12-13): on-die ECC built in NAND logic adds about 10 µs per 512 B sector at most; decoders in controller logic are far faster | uncalibrated |
 | Uncorrectable fallback | one more sense, plus 50 µs in the controller | fixed | my assumption | uncalibrated |
 | ECC variant | compute, then correct | as section 2.7; corrections before or through SiLU | the direction | n/a |
 | Transfer baseline: interface bandwidth | per preset | the preset's value, 2×, 4×, and the summed plane bandwidth | my assumption | uncalibrated |
@@ -444,6 +457,10 @@ The criteria judge the 1T K2 model. K2-phone and K3 runs are reported beside the
 The claim is **refuted** if any of S1 to S4 fails with gates 1 to 5 passing, or if gate 6 fails
 for a reason other than a coding bug. That outcome is recorded as the result. The plan is not
 adjusted after the fact.
+
+> Note added on 2026-12-13: the criteria above are unchanged, and the outcome under them is the
+> recorded result (status line). Revision 1 (`docs/criteria-r1.md`) is a separate, later
+> proposal judged beside them. It does not replace this section.
 
 ## 5. Scope of version one
 
@@ -615,3 +632,24 @@ K3 is in sections 2.1 to 2.3 and 3, checked against its published config.
   - In-order checking is latency-bound, which is where S4 fails.
   - S2 does not name a statistic over layers.
   - X1 depends on which in-order design it is compared against and on where it is judged.
+
+### 2026-12-13: outcome recorded, revision 1 of the criteria, public device figures
+
+Asked for in a relay from the user's other chat on 2026-12-13.
+
+- **Status line:** it now records the result under section 4 as written: the claim is refuted
+  (S3 and S4 fail), X3 triggers, and by the stop rule the next step is a write-up, not the next
+  phase.
+- **Section 4:** its text is unchanged. A note at its end points to revision 1.
+- **Revision 1 of the criteria:** `docs/criteria-r1.md`, kept apart from section 4. It changes
+  three items:
+  - S3' counts the uncorrectable fallback in its load estimate (`κ' = κ + κ_fb`);
+  - S4' judges compute-then-correct only;
+  - X3' uses S3'.
+
+  It is judged beside section 4 in `results/criteria_r1.md`. Under it S1 to S4 hold and X3
+  still triggers. It awaits the user's decision.
+- **Section 3:** the Source column of two rows, latches per plane and `t_dec`, now points to the
+  public figures in `docs/notes.md` (2026-12-13). Values and statuses are unchanged.
+- **Code:** the criteria report gained `--revision 1` (`hbf_sim/criteria.py`). The simulator,
+  the configs and the results CSVs are unchanged.

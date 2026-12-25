@@ -150,3 +150,33 @@ def test_int4_group_128_is_k2_only():
     assert c.sizes.total_bytes < make_config("car", "k2").sizes.total_bytes
     with pytest.raises(ValueError):
         make_config("car", "k3", routed_group=128).shape
+
+
+def test_fallback_share_closed_form():
+    # Revision 1's estimate of the share of pages sensed again (docs/criteria-r1.md).
+    from hbf_sim.criteria import fallback_share_cfg, kappa_fb_cfg
+    from hbf_sim.ecc import CLUSTER_FACTOR, CLUSTER_FRACTION
+    from hbf_sim.formulas import code_model
+
+    assert fallback_share_cfg(make_config("drone", "k2", rber=0.0)) == 0.0
+    assert fallback_share_cfg(make_config("drone", "k2", ecc_variant="none", rber=1e-3)) == 0.0
+    cfg = make_config("drone", "k2", ecc_variant="cfirst", rber=1e-3)
+    code = code_model(cfg)
+    f = fallback_share_cfg(cfg)
+    assert f == pytest.approx(1 - (1 - code.p_unc()) ** code.cw_per_page, rel=1e-9)
+    assert kappa_fb_cfg(cfg) == pytest.approx(f * (1 + cfg.t_ctrl_us / cfg.tR_us), rel=1e-12)
+    cl = make_config("drone", "k2", ecc_variant="cfirst", rber=1e-4, clustered=True)
+    lo = fallback_share_cfg(make_config("drone", "k2", ecc_variant="cfirst", rber=1e-4))
+    hi = fallback_share_cfg(make_config("drone", "k2", ecc_variant="cfirst",
+                                        rber=1e-4 * CLUSTER_FACTOR))
+    assert fallback_share_cfg(cl) == pytest.approx(
+        (1 - CLUSTER_FRACTION) * lo + CLUSTER_FRACTION * hi, rel=1e-9)
+
+
+def test_fallback_share_matches_the_simulated_share():
+    from hbf_sim.criteria import fallback_share_cfg
+
+    cfg = make_config("drone", "k2", ecc_variant="cfirst", rber=1e-3)
+    r = run(cfg, tokens=1, moe_layers=1).row()
+    measured = r["resenses_per_token"] / r["pages_per_token"]
+    assert measured == pytest.approx(fallback_share_cfg(cfg), rel=0.1)
