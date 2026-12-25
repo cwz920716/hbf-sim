@@ -110,6 +110,16 @@ def cmd_numerics(a) -> int:
     return 0
 
 
+def cmd_read_disturb(a) -> int:
+    from .read_disturb import night_table, phone_rows
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    rows = phone_rows(str(Path(a.results) / "phone_package.csv"))
+    (out / "read_disturb.md").write_text(night_table(rows))
+    print(f"wrote {out / 'read_disturb.md'}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="hbf_sim", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -167,6 +177,12 @@ def main(argv=None) -> int:
     k.add_argument("--workers", type=int, default=None)
     k.add_argument("--reduced", action="store_true", help="one case only, for CI")
     k.set_defaults(fn=cmd_phone_package)
+
+    d = sub.add_parser("read-disturb", help="exploratory: refresh only while charging, from the "
+                                            "phone-package CSV (placeholders, not judged)")
+    d.add_argument("results", nargs="?", default="results")
+    d.add_argument("--out", default="results")
+    d.set_defaults(fn=cmd_read_disturb)
 
     p = sub.add_parser("plot", help="draw the plots from the CSVs")
     p.add_argument("results", nargs="?", default="results")
