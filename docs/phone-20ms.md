@@ -7,7 +7,110 @@
 完整结果在 `results/phone_target.md` 和 `results/phone_target.csv`，代码在
 `hbf_sim/phone_target.py`，命令是 `python -m hbf_sim phone-target`。
 
+## 2026-12-23（再算）：读能耗从位线和字线逐项推
+
+用户觉得 10 pJ/bit 偏高（“10pjperbitbseems a lot”），指出整页读出不算额外成本（专家权重排满整页），
+又提到阵列本身的感测（raw array sense）据说只有 1 到 10 pJ/bit，要求重算（“重算”）。这一节把每 bit
+读能耗拆成阵列（array）和外围（periphery）两块，逐项推出来，再重算手机结果。代码在
+`hbf_sim/flash_energy.py`，结果仍在 `results/phone_package.md`。
+
+**结论：阵列本身每 bit 约 0.9 到 14 pJ，中间约 4.4 pJ，跟“1 到 10”大致一致。数据手册的 24 pJ/bit
+里约 20 pJ 是外围：读的 57 µs 里一直在耗的固定电流和偏置电流。本设计的 die tR 短（QLC 20 µs，读优化
+3 到 5 µs），外围摊到每 bit 只有约 1 到 6 pJ。换上这个范围后：**
+
+- **一个封装（16 颗 die）：K2 乐观约 165 ms/token，这时卡的是 die，不是功耗**；中间约 0.29 s，悲观
+  约 0.75 s（最差的组合 1.3 s）。
+- **32 颗读优化 die（tR 3 µs）：乐观约 43 ms/token（约 23 token/s）**，中间约 0.18 s，悲观约 0.68 s。
+- **把下面九个设计旋钮都用上，每 bit 约 0.66 pJ（读优化 3 µs die），正好落在 20 ms、6 W 要的 0.4 到
+  0.8 pJ/bit 里。** 这时 32 颗读优化 die 是 29 ms，卡在 die 数上；要 20 ms 还得更多 die（PR #6 算过要
+  62 到 74 颗读优化 die），手机一个封装放不下。
+
+| 情形 | 每 bit 能耗（QLC 20 µs / 读优化 3 µs） | 功耗 | 16 颗 die | 32 颗 die |
+| --- | --- | --- | --- | --- |
+| 乐观（阵列低端） | 6.6 / 1.9 pJ | 6 W | 165 ms（卡在 die） | 43 ms |
+| 中间 | 10.2 / 5.4 pJ | 3.5 W | 289 ms | 175 ms |
+| 悲观（阵列高端） | 19.5 / 14.8 pJ | 2.2 W | 749 ms | 677 ms |
+| 九个旋钮都用上 | 2.1 / 0.66 pJ | 6 W | 165 ms（卡在 die） | 29 ms（卡在 die） |
+
+### 阵列每 bit 能耗，逐项
+
+整页的位线都要预充（all-bitline sensing），所以每条位线就是一个 bit；字线电容随它跨过的位线数增长，
+所以每 bit 的字线能耗跟页大小无关。
+
+| 项 | 公式（每 bit） | 低 / 中 / 高（pJ） |
+| --- | --- | --- |
+| 位线预充（bitline precharge） | C_BL × V_BL × V_DD；C_BL = 长度 × 导线电容 + 漏极电容 | 0.24 / 1.01 / 3.25 |
+| 感测时的单元电流（cell current） | ½ × I_cell × V_DD × t_sense | 0.01 / 0.09 / 0.63 |
+| 字线充到导通电压（wordline to V_pass） | (层数 − 1) × 每 block 串数 × C_cell × V_pass² ÷ 泵效率 | 0.54 / 2.99 / 9.53 |
+| 感测放大器和锁存（sense amp, latch） | 每条位线一次 | 0.10 / 0.33 / 0.33 |
+| **阵列合计** | | **0.88 / 4.41 / 13.73** |
+
+字线占大头：每次读，所在 block 里除了被读那条，其余几百条字线都要用电荷泵（charge pump）充到 4.5 到
+6 V 再放掉。
+
+| 参数 | 低 / 中 / 高 | 出处和状态 |
+| --- | --- | --- |
+| 位线长度 | 2 / 3 / 4 mm | 占位：按 die 面积和 plane 数估（YMTC 232 层 1 Tb 约 68 mm²、6 plane） |
+| 位线导线电容 | 0.1 / 0.15 / 0.2 fF/µm | 低端是 [Ko 等 2026](https://pmc.ncbi.nlm.nih.gov/articles/PMC13109473/) 的建模假设；其余占位 |
+| 位线上串的漏极电容 | 0.2 / 0.35 / 0.5 pF | 占位 |
+| 位线预充电压 | 0.5 / 0.7 / 1.0 V | [FlashPower（Mohan 等 2013）](https://cseweb.ucsd.edu/~swanson/papers/TransOnCAD2013.pdf)默认摆幅 0.7 V；[Kim 等 JSSC 2021](https://people.ece.umn.edu/groups/VLSIresearch/papers/2021/JSSC21_NAND.pdf) 位线稳在 0.8 V；[Toshiba 专利 US9190156](https://patents.google.com/patent/US9190156B2/en) 预充 1.5 V、源线 1.2 V |
+| 预充的电源电压 | 1.2 / 1.8 / 2.5 V | 占位 |
+| 导通单元电流、感测时间 | 10 / 50 / 100 nA，1 / 2 / 5 µs | 低端电流是 Ko 等 2026 的假设；其余占位 |
+| 每串字线数（层数） | 200 / 300 / 332 | [Kioxia 332 层](https://www.tomshardware.com/pc-components/ssds/kioxia-and-sandisk-sample-worlds-densest-3d-nand-new-332-layer-beats-samsungs-400-layer-nand)（2025）；本设计没定层数 |
+| 每个 block 里一条位线上的串数 | 4 / 4 / 6 | 占位 |
+| 单元栅电容 | 0.02 / 0.04 / 0.04 fF | Ko 等 2026 的 3 fF/µm² 乘一个环栅单元面积，我的推算 |
+| 读导通电压 V_pass | 4.5 / 5 / 6 V | FlashPower 默认 4.5 V；Ko 等 2026 用 4 和 5 V |
+| 电荷泵效率 | 0.6 / 0.4 / 0.3 | 占位，没找到公开值 |
+| 感测放大器和锁存 | 100 / 325 / 325 fJ | Ko 等 2026 假设 325 fJ |
+
+### 外围，和本设计付哪些
+
+[Frontgrade 数据手册](https://www.frontgrade.com/sites/default/files/documents/datasheet-ut81ndq512g8t.pdf)给了 SLC 模式 1、2、4 plane 的读电流：35、51、66 mA。拟合是固定约 27.5 mA、每
+plane 约 9.9 mA（3.3 V，tR 57 µs）。
+
+- 固定部分在 4 plane 时摊到每 bit 约 9.9 pJ。
+- 每 plane 部分约 14.2 pJ/bit，阵列模型中间值解释 4.4，剩下约 9.8 pJ 我当作整个 tR 都在耗的偏置电流（bias），
+  随 tR 缩短。
+- 中间阵列加外围在数据手册的 die 上是 24.1 pJ/bit，跟实测 23.7 对得上（这是拟合出来的，不是独立验证）。
+
+本设计每次读要付：位线、字线（含电荷泵）、感测放大器、页缓冲，还有读的这段时间里 die 的外围。**不付**：把
+数据传出 die 的 I/O（乘加在键合 CMOS 上做）、控制器、UFS 链路。乘加计算本身和 ECC 解码没算进去。
+
+| die | plane、页、tR | 外围每 bit | 乐观 / 中间 / 悲观合计 |
+| --- | --- | --- | --- |
+| QLC 当 pSLC | 6、16 KiB、20 µs | 5.8 pJ | 6.6 / 10.2 / 19.5 pJ |
+| 读优化 | 16、4 KiB、5 µs | 1.7 pJ | 2.6 / 6.1 / 15.5 pJ |
+| 读优化 | 16、4 KiB、3 µs | 1.0 pJ | 1.9 / 5.4 / 14.8 pJ |
+
+### 哪些旋钮能降到 0.4 到 0.8 pJ/bit
+
+从中间值出发，一个接一个叠上去（阵列部分）：
+
+| 旋钮 | 改成 | 叠完后阵列每 bit |
+| --- | --- | --- |
+| 位线分段（bitline segmentation） | 位线 3 mm 降到 1 mm | 4.04 pJ |
+| 每条位线挂的串少 | 漏极电容 0.35 降到 0.1 pF | 3.72 pJ |
+| 位线摆幅小（bitline swing） | 0.7 V 降到 0.3 V | 3.54 pJ |
+| 低压电源 | 键合 CMOS 直接供 1.0 V（原 1.8 V） | 3.44 pJ |
+| 每串层数少（layers per string） | 300 降到 128 | 1.72 pJ |
+| 导通电压低（pass voltage） | pSLC 只要高过一个编程态，5 V 降到 3.5 V | 1.07 pJ |
+| 电荷泵效率 | 0.4 提到 0.5 | 0.95 pJ |
+| 字线保持（hold pass voltage） | 同一 block 连读 4 页只充一次字线 | 0.57 pJ |
+| 感测放大器 | 325 降到 100 fJ | 0.35 pJ |
+
+外围再按 1.0 V 供电缩小（乘 1/3.3），读优化 3 µs die 合计约 0.66 pJ/bit。管用的主要是字线那几项：层数、
+导通电压、连读同一 block。位线那几项加起来只省约 1 pJ。每一项都是设计选择，没有对应的器件。
+
+### 这次也没找到的
+
+- 能引用的“阵列感测 1 到 10 pJ/bit”出处：搜了 FlashPower、Ko 等 2026、Jang 等（arXiv 2511.12860）、NITRO
+  （arXiv 2608.11920）、Tanzawa 2018，都只给公式或相对比例，不给每 bit 的阵列能耗。Tanzawa 2018 举例说标准页读里
+  字线和选择栅升压约占 30%（示例，不是实测）。
+- 3D NAND 位线电容、字线电容、读电压泵效率的公开实测值：论文和专利都只给公式或相对值。
+
 ## 2026-12-23（重算）：手机用 1T 标准 K2，从头重新核对每个输入
+
+> 这一节的闪存读能耗（10 / 24 / 50 pJ/bit）和由它算出的 ms/token 已被上一节取代；字节推导、功耗、DRAM 和封装的出处仍然有效。
 
 用户决定手机用标准 K2，不用缩小版（“那就用标准版本，不要缩小版”），所以下文 K2-phone 的
 结果只作对照。随后用户要先算手机放不放得下、功耗够不够（“那就先算这个”），看完第一版后又要

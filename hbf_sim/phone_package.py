@@ -3,7 +3,8 @@
 Asked for on 2026-12-23. The user chose the standard K2 over K2-phone ("那就用标准版本，不要
 缩小版"), asked to work out the phone's package and power limits first ("那就先算这个"), then,
 after the first version, asked for a recompute from scratch with every input checked again
-("重算一遍，从头开始"). Like ``hbf_sim.explore`` this is exploration, not judging (plan
+("重算一遍，从头开始"), and then, finding 10 pJ/bit high, asked for the read energy to be
+built up from the array ("重算"; see ``hbf_sim.flash_energy``). Like ``hbf_sim.explore`` this is exploration, not judging (plan
 section 4).
 
 Two limits are applied on top of the simulated time per token:
@@ -32,6 +33,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from .config import make_config
+from .flash_energy import per_bit
 from .explore import INT4_DRAM_BYTES, configure, p2_flash_bytes, simulate
 from .phone_target import CACHE_GB, PRESET, Scenario, min_dies
 from .placeholders import UNCALIBRATED
@@ -46,12 +48,13 @@ PACKAGE = {
     "phone_max_TB": 2.0,  # iPhone 17 Pro Max (2025): largest phone storage on sale
 }
 
-# Flash read energy per bit sensed. Low: a 2025 paper (second-hand). Mid and high: computed
-# from a public datasheet's read current (array and VCC only, typical values, I/O excluded).
-FLASH_PJ_PER_BIT = {
-    "low": 10.0,  # Kioxia ISSCC 2025 1Tb TLC (29% less read energy), as cited by an imec review
-    "mid": 24.0,  # Frontgrade UT81NDQ512G8T: SLC mode, 4 planes, 66 mA x 3.3 V x 57 us / 64 KiB
-    "high": 50.0,  # same datasheet, 1 plane: 35 mA x 3.3 V x 57 us / 16 KiB
+# Flash read energy per bit sensed comes from ``flash_energy.per_bit`` (array built up from
+# bitlines, wordlines and sense amplifiers, plus the die's periphery for its tR). The earlier
+# whole-die figures are kept for comparison only.
+FLASH_PJ_PER_BIT_EARLIER = {
+    "isscc2025": 10.0,  # Kioxia ISSCC 2025 1Tb TLC, as cited by an imec review (second-hand)
+    "datasheet_4plane": 24.0,  # Frontgrade UT81NDQ512G8T: SLC, 4 planes, whole die at 3.3 V
+    "datasheet_1plane": 50.0,  # same datasheet, 1 plane
 }
 DRAM_PJ_PER_BIT = 4.0  # Micron LPCAMM2 (LPDDR5X) technical brief, module level
 
@@ -68,8 +71,10 @@ PHONE_DRAM_GBPS = 84.8  # LPDDR5X at 5300 MHz (Snapdragon 8 Elite Gen 5) x 64-bi
 PHONE_DRAM_GB = 16  # common flagship; up to 24 GB supported (same product brief)
 PHONE_IO_GBPS = 4.64  # UFS 4.1 maximum data rate (Kioxia UFS 4.1); the preset's 8 GB/s was a guess
 
-# The three ends reported: (flash key, power key).
-ENDS = {"opt": ("low", "high"), "mid": ("mid", "mid"), "pess": ("high", "low")}
+# The ends reported: (flash_energy end, power key). "knobs" is the array with every design knob
+# of ``flash_energy.KNOB_LIST`` applied: a target, not a device.
+ENDS = {"opt": ("low", "high"), "mid": ("mid", "mid"), "pess": ("high", "low"),
+        "knobs": ("knobs", "high")}
 
 SOURCES = {
     "Samsung 1TB eUFS (2019), 16 dies": "https://news.samsung.com/global/samsung-breaks-"
@@ -102,6 +107,10 @@ SOURCES = {
                                                        "Ultra-in-gaming-efficiency-and-thermals-"
                                                        "with-Wuthering-Waves-and-Genshin-"
                                                        "Impact.957565.0.html",
+    "FlashPower (Mohan et al. 2013), V_BL swing 0.7 V, V_read 4.5 V":
+        "https://cseweb.ucsd.edu/~swanson/papers/TransOnCAD2013.pdf",
+    "Ko et al. 2026 (V-NAND CIM model: 0.1 fF/um, 3 fF/um2, 5 V, 325 fJ)":
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC13109473/",
     "Snapdragon 8 Elite Gen 5 brief (LPDDR5X 5300 MHz, 24 GB, UFS 4.1)":
         "https://www.qualcomm.com/content/dam/qcomm-martech/dm-assets/documents/"
         "Snapdragon-8-Elite-Gen-5-product-brief.pdf",
@@ -117,6 +126,8 @@ NOT_FOUND = [
     "UFS 4.1 封装里有几个 die：Kioxia、Samsung、SK hynix 的产品页都不写。16 die 是 2019 年 "
     "Samsung 1TB eUFS 公布的数。",
     "手机里闪存到 SoC 比 UFS 更快的链路：没有在售产品。UFS 5.0 规格是 10.8 GB/s，还没上市。",
+    "能引用的“阵列感测 1 到 10 pJ/bit”：FlashPower、Ko 等 2026、Jang 等、NITRO、Tanzawa 2018 都只给公式或"
+    "相对比例。3D NAND 位线、字线电容和读电压泵效率也没有公开实测值。",
 ]
 
 LEVER_SETS = {  # (spec, cache): from the most optimistic to none
@@ -198,25 +209,30 @@ def cases(die_caps=(16, 32)) -> list[Case]:
     return out
 
 
-def run_case(c: Case, moe_layers: int | None = 6) -> dict:
-    """``phone_target.run_at`` with the checked DRAM bandwidth and vector link."""
+def run_case(c: Case, moe_layers: int | None = 6):
+    """``phone_target.run_at`` with the checked DRAM bandwidth and vector link; also returns
+    the config, whose planes, page size and tR set the flash energy per bit."""
     lev = replace(c.scenario.levers(c.n_dies), io_GBps=PHONE_IO_GBPS)
     cfg = configure(PRESET, lev, c.scenario.model).with_(dram_GBps=PHONE_DRAM_GBPS)
-    return simulate(cfg, lev, moe_layers)
+    return simulate(cfg, lev, moe_layers), cfg
+
+
+def flash_pj(cfg, end: str) -> float:
+    return per_bit(end, cfg.planes, cfg.page_bytes, cfg.tR_us)["total"]
 
 
 def evaluate(c: Case, moe_layers: int | None = 6) -> dict:
-    r = run_case(c, moe_layers)
+    r, cfg = run_case(c, moe_layers)
     sensed, dram, t = r["flash_bytes_sensed_per_token"], r["dram_bytes_per_token"], r["T_token_s"]
     row = {**asdict(c), "scenario": c.scenario.label, "min_dies_capacity": min_dies(c.scenario),
            "flash_TB": r["flash_TB"], "T_sim_s": t, "sensed_GB": sensed / 1e9,
            "dram_GB": dram / 1e9, "status": UNCALIBRATED}
-    for fk, fpj in FLASH_PJ_PER_BIT.items():
-        e = energy_per_token_J(sensed, dram, fpj)
-        row[f"E_token_J_{fk}"] = e
-        row[f"P_at_sim_W_{fk}"] = e / t
     for end, (fk, pk) in ENDS.items():
-        row[f"T_{end}_s"] = max(t, power_floor_s(sensed, dram, FLASH_PJ_PER_BIT[fk], POWER_W[pk]))
+        fpj = flash_pj(cfg, fk)
+        e = energy_per_token_J(sensed, dram, fpj)
+        row[f"flash_pj_{end}"] = fpj
+        row[f"E_token_J_{end}"] = e
+        row[f"T_{end}_s"] = max(t, power_floor_s(sensed, dram, fpj, POWER_W[pk]))
     for pk, pw in POWER_W.items():
         row[f"pj_needed_20ms_{pk}"] = pj_needed(sensed, dram, pw)
     return row
@@ -236,7 +252,7 @@ def _pj(v: float) -> str:
 
 def report(rows: list[dict]) -> str:
     b = bytes_breakdown()
-    fl, pw = FLASH_PJ_PER_BIT, POWER_W
+    pw = POWER_W
     L = ["# K2（1T）在手机封装和功耗限制下最快多少（从头重算，探索性，未校准）", "",
          "由 `python -m hbf_sim phone-package` 生成。不按 plan 第 4 节评判。每行先用模拟器算"
          "每个 token 的时间（只受 die 数限制），再加功耗下限：每个 token 从闪存阵列感测"
@@ -260,22 +276,27 @@ def report(rows: list[dict]) -> str:
          "平均每次只确认约 3.36 个 token。Zipf 路由加缓存把一部分字节从闪存挪到 DRAM。",
          "", "## 用到的数和出处", "",
          f"- 手机单个封装 die 数：{PACKAGE['dies_phone']}（宽松：{PACKAGE['dies_generous']}）",
-         f"- 闪存读能耗（read energy）：{fl['low']:g} / {fl['mid']:g} / {fl['high']:g} pJ/bit；"
-         f"DRAM：{DRAM_PJ_PER_BIT:g} pJ/bit",
+         "- 闪存读能耗（read energy）：按 `hbf_sim/flash_energy.py` 逐项算（阵列 + 外围），"
+         "随 die 的 plane 数、页大小和 tR 变；见下表“每 bit 能耗”",
+         f"- DRAM：{DRAM_PJ_PER_BIT:g} pJ/bit",
          f"- 持续功耗：{pw['high']:g} / {pw['mid']:g} / {pw['low']:g} W，全给内存（偏乐观）",
          f"- DRAM 带宽 {PHONE_DRAM_GBPS:g} GB/s，闪存到 SoC 的向量 I/O {PHONE_IO_GBPS:g} GB/s",
-         "- 乐观 = 10 pJ + 6 W；中间 = 24 pJ + 3.5 W；悲观 = 50 pJ + 2.2 W", ""]
+         "- 乐观 = 阵列低端 + 6 W；中间 = 阵列中间 + 3.5 W；悲观 = 阵列高端 + 2.2 W；"
+         "旋钮 = 所有设计旋钮都用上 + 6 W（目标，不是器件）", ""]
     L += [f"- {k}: {v}" for k, v in SOURCES.items()]
     L += ["", "## 查过但没找到的", ""] + [f"- {x}" for x in NOT_FOUND]
     L += ["", "## 每种组合", "",
           "| 组合 | die 数 | SLC TB | 只看 die（ms） | 感测 GB/token | DRAM GB/token | "
-          "乐观 / 中间 / 悲观（ms） | 20 ms 需要的闪存能耗（pJ/bit，6 W / 3.5 W） |",
-          "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+          "每 bit 能耗（pJ，乐观 / 中间 / 悲观 / 旋钮） | 乐观 / 中间 / 悲观 / 旋钮（ms） | "
+          "20 ms 需要的闪存能耗（pJ/bit，6 W / 3.5 W） |",
+          "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in sorted(rows, key=lambda r: (r["n_dies"], r["T_opt_s"])):
         L.append(f"| {r['scenario']} | {r['n_dies']} | {r['flash_TB']:.2f} | "
                  f"{r['T_sim_s'] * 1e3:.0f} | {r['sensed_GB']:.1f} | {r['dram_GB']:.1f} | "
+                 f"{r['flash_pj_opt']:.1f} / {r['flash_pj_mid']:.1f} / {r['flash_pj_pess']:.1f} / "
+                 f"{r['flash_pj_knobs']:.2f} | "
                  f"{r['T_opt_s'] * 1e3:.0f} / {r['T_mid_s'] * 1e3:.0f} / "
-                 f"{r['T_pess_s'] * 1e3:.0f} | "
+                 f"{r['T_pess_s'] * 1e3:.0f} / {r['T_knobs_s'] * 1e3:.0f} | "
                  f"{_pj(r['pj_needed_20ms_high'])} / {_pj(r['pj_needed_20ms_mid'])} |")
     return "\n".join(L) + "\n"
 

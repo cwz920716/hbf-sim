@@ -24,9 +24,10 @@ def test_cases_respect_capacity():
 
 def test_power_floor_never_shortens_a_token():
     r = evaluate(Case("qlc", True, "opt", 16), moe_layers=2)
-    for k in ("T_opt_s", "T_mid_s", "T_pess_s"):
+    for k in ("T_opt_s", "T_mid_s", "T_pess_s", "T_knobs_s"):
         assert r[k] >= r["T_sim_s"]
-    assert r["T_pess_s"] >= r["T_mid_s"] >= r["T_opt_s"]
+    assert r["T_pess_s"] >= r["T_mid_s"] >= r["T_opt_s"] >= r["T_knobs_s"]
+    assert r["flash_pj_knobs"] < r["flash_pj_opt"] < r["flash_pj_mid"] < r["flash_pj_pess"]
 
 
 def test_bytes_breakdown_adds_up():
