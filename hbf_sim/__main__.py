@@ -82,6 +82,14 @@ def cmd_phone_target(a) -> int:
     return 0
 
 
+def cmd_phone_package(a) -> int:
+    from .phone_package import phone_package
+    rows = phone_package(a.out, moe_layers=a.moe_layers, workers=a.workers, reduced=a.reduced)
+    print(f"{len(rows)} cases; wrote {Path(a.out) / 'phone_package.csv'} and "
+          f"{Path(a.out) / 'phone_package.md'}")
+    return 0
+
+
 def cmd_plot(a) -> int:
     from .plots import plot_all
     for p in plot_all(a.results, a.out):
@@ -150,6 +158,15 @@ def main(argv=None) -> int:
     t.add_argument("--workers", type=int, default=None)
     t.add_argument("--reduced", action="store_true", help="one scenario only, for CI")
     t.set_defaults(fn=cmd_phone_target)
+
+    k = sub.add_parser("phone-package", help="exploratory: K2 within the phone's package and "
+                                             "power limits (cited values, not judged)")
+    k.add_argument("--out", default="results")
+    k.add_argument("--moe-layers", type=int, default=6,
+                   help="MoE layers simulated per pass, scaled to all (default 6)")
+    k.add_argument("--workers", type=int, default=None)
+    k.add_argument("--reduced", action="store_true", help="one case only, for CI")
+    k.set_defaults(fn=cmd_phone_package)
 
     p = sub.add_parser("plot", help="draw the plots from the CSVs")
     p.add_argument("results", nargs="?", default="results")
