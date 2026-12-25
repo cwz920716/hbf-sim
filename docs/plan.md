@@ -12,7 +12,7 @@ results are in `results/`. They are uncalibrated, and the open items run at plac
 **Recorded result (2026-12-13), under section 4 as written:** the claim is **refuted**, because
 S3 and S4 fail with gates 1 to 6 passing, and stop condition **X3 triggers**. By the stop rule
 the next step is to write up what we have, and the next phase does not start. Section 4 is
-unchanged.
+unchanged. The write-up is `docs/writeup.md` (2026-12-13).
 
 At the user's request a revision of the criteria, **revision 1** (`docs/criteria-r1.md`), was
 written afterwards and kept apart from section 4. It is judged beside section 4 on the same runs
@@ -653,3 +653,13 @@ Asked for in a relay from the user's other chat on 2026-12-13.
   public figures in `docs/notes.md` (2026-12-13). Values and statuses are unchanged.
 - **Code:** the criteria report gained `--revision 1` (`hbf_sim/criteria.py`). The simulator,
   the configs and the results CSVs are unchanged.
+
+### 2026-12-13: the write-up
+
+Asked for by the user on 2026-12-13.
+
+- **Status line:** it points to the write-up, `docs/writeup.md`. The write-up gives the recorded
+  result, revision 1 beside it, what X3 turns on, and the speed exploration, which goes into the
+  write-up only.
+- Nothing else changed. The criteria (section 4), the scope (section 5) and the parameters stand
+  as approved.
