@@ -1,0 +1,20 @@
+# K2-phone and K3 beside their baselines: fills and K3's state precision.
+name = "models"
+tokens = 1
+moe_layers = 6
+transfer = true
+bases = [
+  { preset = "phone", model = "k2-phone" },
+  { preset = "car", model = "k3" },
+]
+
+[[grid]]
+fill = [1.0, 0.5]
+
+[[grid]]
+kda_state_bytes = [2, 4]
+
+[reduced]
+moe_layers = 1
+bases = [{ preset = "phone", model = "k2-phone" }]
+grid = [{ fill = [0.5] }]

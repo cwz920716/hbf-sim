@@ -1,0 +1,16 @@
+# Read-optimized SLC die (plan section 3).
+name = "ro"
+status = "uncalibrated"
+note = "an SLC die built for reads; figures are my assumptions, not a cited part"
+
+[values]
+capacity_bytes = 34359738368.0   # 2^38 bits / 8
+planes = 16
+page_bytes = 4096
+tR_us = 5.0
+
+[tags]
+capacity_bytes = "uncalibrated"
+planes = "uncalibrated"
+page_bytes = "uncalibrated"
+tR_us = "uncalibrated"

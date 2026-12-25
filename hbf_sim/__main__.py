@@ -1,0 +1,128 @@
+"""Command line: ``python -m hbf_sim run | sweep | criteria | plot | numerics``.
+
+Every result is ``uncalibrated``: the device figures are placeholders or assumptions
+(plan sections 3 and 7).
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from .config import CONFIG_DIR, make_config, presets
+from .placeholders import mark
+
+
+def _overrides(pairs: list[str]) -> dict:
+    out = {}
+    for p in pairs or []:
+        if "=" not in p:
+            raise SystemExit(f"--set wants key=value, got {p!r}")
+        k, v = p.split("=", 1)
+        out[k.strip()] = v.strip()
+    return out
+
+
+def cmd_run(a) -> int:
+    from .token import run
+    from .transfer import run_transfer
+    cfg = make_config(a.preset, a.model, **_overrides(a.set))
+    r = run(cfg, tokens=a.tokens, moe_layers=a.moe_layers).row()
+    print(f"{cfg.preset}, {cfg.model}: {cfg.dies} {cfg.die_point.upper()} dies at fill "
+          f"{cfg.fill:g}, {cfg.n_planes} planes; status {cfg.status}")
+    print("placeholders: " + ", ".join(mark(k) for k in cfg.placeholders))
+    keys = ["T_token_s", "tokens_per_s", "p50_s", "p99_s", "T_main_s", "T_io_s", "T_flash_s",
+            "T_flash_formula_s", "rho", "W", "eta_max", "kappa", "dram_share",
+            "pages_per_token", "decodes_per_token", "uncorrectable_per_token"]
+    for k in keys:
+        print(f"  {k:24s} {r[k]:.6g}")
+    if a.transfer:
+        x = run_transfer(cfg, tokens=1).row()
+        print(f"  {'transfer T_token_s':24s} {x['xfer_T_token_s']:.6g}  "
+              f"(interface {x['xfer_iface_GBps_used']:.3g} GB/s, Q {x['xfer_Q']})")
+        print(f"  {'ratio vs transfer':24s} {x['xfer_T_token_s'] / r['T_token_s']:.3f}")
+        print(f"  {'all in DRAM':24s} {x['all_in_dram_s']:.6g}")
+    return 0
+
+
+def cmd_sweep(a) -> int:
+    from .sweep import load_sweep, run_sweep
+    files = a.files or sorted(str(p) for p in (CONFIG_DIR / "sweeps").glob("*.toml"))
+    out = Path(a.out)
+    for f in files:
+        spec = load_sweep(f, reduced=a.reduced)
+        run_sweep(spec, out / f"{spec['name']}.csv", workers=a.workers)
+    return 0
+
+
+def cmd_criteria(a) -> int:
+    from .criteria import report
+    text = report(a.results)
+    if a.out:
+        Path(a.out).write_text(text)
+    print(text)
+    return 0
+
+
+def cmd_plot(a) -> int:
+    from .plots import plot_all
+    for p in plot_all(a.results, a.out):
+        print(p)
+    return 0
+
+
+def cmd_numerics(a) -> int:
+    from .numerics import INT4, MXFP4, check
+    for name, fmt in (("int4", INT4), ("mxfp4", MXFP4)):
+        for rber in (1e-4, 1e-3, 5e-3):
+            r = check(seed=a.seed, fmt=fmt, rber=rber)
+            print(f"{name} RBER {rber:g}: {r.code_bit_errors} code and {r.scale_bit_errors} "
+                  f"scale bit errors; compute-first error {r.err_matvec:.1e}, MLP "
+                  f"{r.err_mlp_before_act:.1e} (corrections before SiLU), "
+                  f"{r.err_mlp_through_act:.1e} (through); without corrections "
+                  f"{r.err_no_corrections:.1e}; scales cleared first: {r.scales_cleared_before_use}")
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="hbf_sim", description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", help="one configuration")
+    r.add_argument("--preset", default="drone", choices=sorted(presets()))
+    r.add_argument("--model", default="k2")
+    r.add_argument("--tokens", type=int, default=1)
+    r.add_argument("--moe-layers", type=int, default=None,
+                   help="simulate this many MoE layers per token and scale (default: all)")
+    r.add_argument("--transfer", action="store_true", help="also run the transfer baseline")
+    r.add_argument("--set", nargs="*", metavar="KEY=VALUE", help="override any parameter")
+    r.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("sweep", help="run sweep files and write CSVs")
+    s.add_argument("files", nargs="*", help="sweep TOML files (default: configs/sweeps/*)")
+    s.add_argument("--reduced", action="store_true", help="the [reduced] version, for CI")
+    s.add_argument("--out", default="results")
+    s.add_argument("--workers", type=int, default=None)
+    s.set_defaults(fn=cmd_sweep)
+
+    c = sub.add_parser("criteria", help="judge the exit criteria from the CSVs")
+    c.add_argument("results", nargs="?", default="results")
+    c.add_argument("--out", default=None, help="also write the report here")
+    c.set_defaults(fn=cmd_criteria)
+
+    p = sub.add_parser("plot", help="draw the plots from the CSVs")
+    p.add_argument("results", nargs="?", default="results")
+    p.add_argument("--out", default=None, help="default: RESULTS/plots")
+    p.set_defaults(fn=cmd_plot)
+
+    n = sub.add_parser("numerics", help="the numerical check of gate 6, printed")
+    n.add_argument("--seed", type=int, default=0)
+    n.set_defaults(fn=cmd_numerics)
+
+    a = ap.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

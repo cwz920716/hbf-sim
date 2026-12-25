@@ -1,0 +1,16 @@
+# TLC die run as pSLC (plan section 3). Capacity is the pSLC capacity of a 1 Tb TLC die.
+name = "tlc"
+status = "uncalibrated"
+note = "a 1 Tb TLC die run as pSLC; figures are my assumptions, not a cited part"
+
+[values]
+capacity_bytes = 45812984490.666664   # 2^40 bits / 3 bits per cell / 8
+planes = 6
+page_bytes = 16384
+tR_us = 20.0
+
+[tags]
+capacity_bytes = "uncalibrated"
+planes = "uncalibrated"
+page_bytes = "uncalibrated"
+tR_us = "uncalibrated"

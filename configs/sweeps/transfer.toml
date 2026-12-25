@@ -1,0 +1,28 @@
+# The transfer baseline alone (plan section 2.9): interface bandwidth from the preset's
+# up to the planes' summed sensing bandwidth, through DRAM or streamed through, the read
+# cap Q, prefetch depth and how far ahead routing is known.
+name = "transfer"
+cif = false
+transfer = true
+tokens = 1
+bases = [
+  { preset = "phone", model = "k2" },
+  { preset = "drone", model = "k2" },
+  { preset = "car", model = "k2" },
+  { preset = "car", model = "k3" },
+]
+
+[[grid]]
+xfer_iface = ["1x", "2x", "4x", "planes"]
+xfer_stream_through = [false, true]
+
+[[grid]]
+xfer_q_scale = [0.25, 1.0, 4.0]
+
+[[grid]]
+xfer_prefetch = [0, 1, 2]
+xfer_routing_ahead = [0, 1]
+
+[reduced]
+bases = [{ preset = "phone", model = "k2" }]
+grid = [{ xfer_iface = ["1x", "planes"] }]
