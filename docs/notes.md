@@ -9,6 +9,25 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-27（专用 NAND）: 按 LLM 推理特性逐条改闪存（探索性，不评判）
+
+### 本次结束时的状态
+
+- 分支 `milestone/phase2-llm-nand`，基于 main。用户说“能不能按llm的计算特性优化nand架构和功耗”，又说“这不是general purpose flash”。
+- 新模块 `hbf_sim/llm_nand.py`，新命令 `python -m hbf_sim llm-nand` 写 `results/llm_nand.md`。七条改动按一阶比例作用在感测字节、每 bit 能耗和闪存时间上；tR 和 plane 数两条另用模拟器重跑对照（按比例比模拟器乐观 4% 到 8%）。
+- 结果（未校准，32 颗读优化 die、P2、投机 + Zipf + 缓存）：中间档 91 ms → 全部可达改动 62 ms、激进 49 ms；只改芯片 74 / 66 ms；再加 PR #9 的位线远端约 36 ms。
+- 外围电流、位线、读重试、ECC 由“手机 20 ms 组合扫描”那项工作在算，这里没动；那边合进 main 后重跑本命令即可用上新值。
+
+### 决定
+
+| # | 决定 | 理由 | 状态 |
+| --- | --- | --- | --- |
+| L1 | 降精度按 HOBBIT（30% 专家读高 2 个位平面、3% 跳过）和 MatMoE（平均 2.75 bit）两档 | 都是 MoE 上测过的；K2 上没验证 | proposed |
+| L2 | 激活稀疏只跳阶段 B（down 投影），25% / 40% | down 投影一个中间神经元的列正好 4 KiB 一页；TEAL 只测了稠密模型 | proposed |
+| L3 | 放宽感测时序 tR × 0.75 / 0.66；plane 数 × 2 / × 4；感测放大器 200 / 100 fJ；V_pass 3.36 / 3.0 V；预充电重叠 0.85 / 0.75 | ASPLOS 2021、XL-FLASH、DSN 2015；其余占位 | proposed |
+
+---
+
 ## 2026-12-24（推理时不写）: 刷新能不能全放到充电时（探索性，不评判）
 
 ### 本次结束时的状态
