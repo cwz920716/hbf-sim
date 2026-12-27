@@ -120,6 +120,13 @@ def cmd_read_disturb(a) -> int:
     return 0
 
 
+def cmd_llm_nand(a) -> int:
+    from .llm_nand import llm_nand
+    llm_nand(a.out, reduced=a.reduced)
+    print(f"wrote {Path(a.out) / 'llm_nand.md'}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="hbf_sim", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -183,6 +190,12 @@ def main(argv=None) -> int:
     d.add_argument("results", nargs="?", default="results")
     d.add_argument("--out", default="results")
     d.set_defaults(fn=cmd_read_disturb)
+
+    q = sub.add_parser("llm-nand", help="exploratory: a NAND die made only for LLM inference, "
+                                        "change by change (cited values and placeholders)")
+    q.add_argument("--out", default="results")
+    q.add_argument("--reduced", action="store_true", help="favourable baseline only, for CI")
+    q.set_defaults(fn=cmd_llm_nand)
 
     p = sub.add_parser("plot", help="draw the plots from the CSVs")
     p.add_argument("results", nargs="?", default="results")
