@@ -9,6 +9,28 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-27（相关工作的三条数据）: 读延迟三档、重读、路由局部性（探索性，不评判）
+
+### 本次结束时的状态
+
+- 分支 `milestone/related-work-params`，基于 main（023b852）。用户说“按这三条重跑模拟器”，又说“不用考虑寿命末期，手机用不到”。
+- 读优化 die 加 2 µs 档；`phone-package` 加 PACER 反推的路由局部性一节（`hbf_sim/routing_locality.py`，`results/phone_locality.csv`）；读干扰去掉 1 万次那档，加手机 5 年的磨损。
+- 结果（未校准）：32 颗 die 加字线优化，三档 26 / 91 / 298 ms（以前 34 / 91 / 272）；路由局部性让中间档在 67 到 108 ms；20 ms 扫描 2 µs die 要 38 颗。
+- 同一分支还加了 ECC 扫描（`hbf_sim/ecc_phone.py`）和外围、位线（`hbf_sim/periphery_bitline.py`），用户说“顺带扫 ECC”“一起查外围和位线”。
+
+### 决定
+
+| # | 决定 | 理由 | 状态 |
+| --- | --- | --- | --- |
+| D79 | 读优化 die 的 tR 三档取 2 / 3 / 5 µs，中间 3 µs | Kioxia XL-FLASH 第 3 代原型平均 3 µs（厂商唯一数字）；2 µs 是 FLINT/PACER 的假设；5 µs 是原 die 点 | proposed |
+| D80 | 重读不加模型：按 RBER 1e-6 算，纠不了的概率约 1e-50，重读约 0 | ASPLOS 2024 多值单元也已低于 0.003 次；pSLC 只有一个读电压；手机磨损低 | proposed |
+| D81 | 路由局部性按 PACER 反推 Zipf 指数，缓存占比 10% / 30% / 50% 占位；不直接用 53–90% | PACER 的缓存大一个数量级且含预取；K2 未单列 | proposed |
+| D82 | 不算寿命末期；手机 5 年（占位），按实际写擦次数看磨损 | 用户：“手机用不到”；上限 100 万次时 5 年只用掉 2% 到 9% | answered |
+| D83 | 加 ECC 扫描（`ecc-phone`）：RBER 1e-6 到 3e-3、四种方式、t_dec 0.5 / 2 / 10 µs、t = 8 到 64；解码能耗 2.74（65 nm 实测）/ 0.4（16 nm 级缩放估计）/ 0.1（占位）pJ/bit | 用户：“我觉得性能关键是ecc”“顺带扫 ECC”。结论：RBER 1e-6 时 ECC 不是瓶颈；推测修补 t = 16 成立到 1e-4，t = 32 到 1e-3 | proposed |
+| D84 | 外围保留数据手册拟合，另加按电压缩放三档（2.5 V 有来源，1.2 V、0.8 V 占位）；位线五个手段逐项算（`periphery-bitline`） | 用户：“一起查外围和位线”。没找到商用分 plane 读电流；1.2 V 预充、0.5 V 摆幅有实测。中间档卡功耗，不是 die 带宽 | proposed |
+
+---
+
 ## 2026-12-27（专用 NAND）: 按 LLM 推理特性逐条改闪存（探索性，不评判）
 
 ### 本次结束时的状态

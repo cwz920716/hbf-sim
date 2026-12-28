@@ -12,8 +12,9 @@ vector I/O, the drafts) dominate, so a scenario may never reach the target.
 
 Levers swept, beside the model (K2 1T or K2-phone, 15 layers, about 242B):
 
-- the die: the read-optimized die at 3 us (the exploration's fastest) or at its own 5 us, or
-  the baseline QLC die run as pSLC (20 us);
+- the die: the read-optimized die at 2, 3 or 5 us (its own point is 5 us; 3 us, the middle
+  since 2026-12-27, is Kioxia XL-FLASH gen 3's average), or the baseline QLC die run as pSLC
+  (20 us);
 - placement P2 on or off (P1: attention, dense FFN and LM head in DRAM);
 - speculative decoding: none, m = 4 at acceptance 0.8 with free drafts, or with a draft model
   read from DRAM (``DRAFT_GB`` per draft token);
@@ -52,7 +53,11 @@ PHONE_PLACEHOLDERS: dict[str, str] = {
     "zipf": "Zipf s = 1 routing is synthetic; K2's real routing locality is not measured.",
 }
 
-DIES = {"ro3": ("ro", 3.0), "ro5": ("ro", 0.0), "qlc": ("", 0.0)}
+# Read-optimized die at 2 / 3 / 5 us (optimistic / middle / pessimistic since 2026-12-27: the
+# middle is Kioxia XL-FLASH gen 3's 3 us average read latency; 2 us is what FLINT and PACER
+# assume; 5 us is the die point's own), and the baseline QLC die run as pSLC.
+DIES = {"ro2": ("ro", 2.0), "ro3": ("ro", 3.0), "ro5": ("ro", 0.0), "qlc": ("", 0.0)}
+DIE_TR_US = {"ro2": 2.0, "ro3": 3.0, "ro5": 5.0, "qlc": 20.0}
 SPECS = {"none": (1, 0.0), "free": (4, 0.0), "draft": (4, DRAFT_GB)}
 CACHES = {"none": (0.0, "uniform"), "cache": (CACHE_GB, "uniform"),
           "zipf": (0.0, "zipf"), "zipf+cache": (CACHE_GB, "zipf")}
@@ -65,31 +70,33 @@ class Scenario:
     p2: bool
     spec: str  # key of SPECS
     cache: str  # key of CACHES
+    zipf: float = 1.0  # Zipf exponent when the routing is Zipf
 
     def levers(self, n_dies: int = 0) -> Levers:
         point, tr = DIES[self.die]
         m, draft = SPECS[self.spec]
         cache_gb, routing = CACHES[self.cache]
         return Levers(tR_us=tr, die_point=point, dram_int4=True, p2=self.p2, m=m,
-                      draft_GB=draft, routing=routing, zipf_s=1.0 if routing == "zipf" else 0.0,
+                      draft_GB=draft, routing=routing, zipf_s=self.zipf if routing == "zipf" else 0.0,
                       cache_GB=cache_gb, n_dies=n_dies)
 
     @property
     def label(self) -> str:
-        die = {"ro3": "ro 3 µs", "ro5": "ro 5 µs", "qlc": "QLC 20 µs"}[self.die]
+        die = {"ro2": "ro 2 µs", "ro3": "ro 3 µs", "ro5": "ro 5 µs", "qlc": "QLC 20 µs"}[self.die]
         spec = {"none": "无投机", "free": "投机 m=4（草稿免费）",
                 "draft": f"投机 m=4（草稿 {DRAFT_GB:g} GB）"}[self.spec]
         cache = {"none": "均匀路由", "cache": f"均匀路由 + 缓存 {CACHE_GB:g} GB",
-                 "zipf": "Zipf 1", "zipf+cache": f"Zipf 1 + 缓存 {CACHE_GB:g} GB"}[self.cache]
+                 "zipf": f"Zipf {self.zipf:g}",
+                 "zipf+cache": f"Zipf {self.zipf:g} + 缓存 {CACHE_GB:g} GB"}[self.cache]
         return f"{self.model} · {die} · {'P2' if self.p2 else 'P1'} · {spec} · {cache}"
 
     def assumptions(self) -> list[str]:
         """The uncalibrated, optimistic assumptions this scenario leans on (beyond the
         simulator's own placeholders)."""
         out = []
-        if self.die == "ro3":
-            out.append("tR 3 µs")
-        if self.die in ("ro3", "ro5"):
+        if self.die in ("ro2", "ro3"):
+            out.append(f"tR {DIE_TR_US[self.die]:g} µs")
+        if self.die in ("ro2", "ro3", "ro5"):
             out.append("读优化 die")
         if self.p2:
             out.append("P2")

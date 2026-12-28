@@ -46,6 +46,8 @@ Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
     python -m hbf_sim explore --out results    # exploratory speed levers toward 10x (not judged)
     python -m hbf_sim phone-target --out results  # exploratory: fewest dies for 20 ms on the phone
     python -m hbf_sim phone-package --out results  # exploratory: K2 within the phone's package and power
+    python -m hbf_sim ecc-phone --out results  # exploratory: phone K2 across RBER, ECC variant, decode latency, code strength
+    python -m hbf_sim periphery-bitline results  # exploratory: periphery supply and bitline levers (needs phone_package.csv)
 
 `sweep --reduced` runs the small version of each sweep that CI runs.
 
