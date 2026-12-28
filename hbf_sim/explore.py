@@ -393,6 +393,11 @@ def simulate(cfg: RunConfig, lev: Levers, moe_layers: int | None = 6) -> dict:
         acc["decodes"] += lr.decodes
         acc["resenses"] += lr.resenses
         acc["fixups"] += lr.fixups
+        acc["sense_s"] += lr.sense_s
+        acc["pages_raw"] += lr.pages
+        acc["opens"] += lr.opens
+        acc["same_blk"] += lr.same_blk
+        acc["same_wl"] += lr.same_wl
         if not dense:
             return lr.flash, lr.io
         end = lr.t_h - fp.io_lat  # outputs gathered; the empty h transfer is not counted
@@ -497,6 +502,10 @@ def simulate(cfg: RunConfig, lev: Levers, moe_layers: int | None = 6) -> dict:
         "dram_bytes_per_token": (dram + (m - 1) * lev.draft_GB * 1e9
                                  + hits_dram * cfg.sizes.expert_bytes * scale) / tk,
         "flash_bytes_sensed_per_token": acc["pages"] * cfg.page_bytes / tk,
+        "read_timing": cfg.read_timing, "state_layout": cfg.state_layout,
+        "mean_sense_us": acc["sense_s"] / max(acc["pages_raw"], 1) * 1e6,
+        "open_share": acc["opens"] / max(acc["opens"] + acc["same_blk"] + acc["same_wl"], 1),
+        "same_wl_share": acc["same_wl"] / max(acc["opens"] + acc["same_blk"] + acc["same_wl"], 1),
         "moe_bytes_sensed_per_token": moe_pages * cfg.page_bytes / tk,
         "decodes_per_token": acc["decodes"] * scale / tk,
         "resenses_per_token": acc["resenses"] * scale / tk,

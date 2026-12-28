@@ -64,6 +64,15 @@ class RunConfig:
     latches: int = 3
     sense_cap: float = 1.0
     beta_p: float = 0.5
+    t_mac_us: float = 0.0  # datapath time per page; 0: beta_p * tR
+    # read timing: "fixed" (every page tR) or "state" (by retained wordline / block, HBFound)
+    read_timing: str = "fixed"
+    state_layout: str = "id"  # "id", "coact" or "coact_half" (flash.StateTiming)
+    t_wl_us: float = 0.25
+    t_blk_us: float = 0.35
+    t_cmd_us: float = 0.31
+    strings_per_wl: int = 4
+    pages_per_block: int = 256
     io_GBps: float = 8.0
     io_lat_us: float = 5.0
     # layout and routing
