@@ -159,11 +159,12 @@ class Case:
     p2: bool
     levers: str  # key of LEVER_SETS
     n_dies: int
+    zipf: float = 1.0
 
     @property
     def scenario(self) -> Scenario:
         spec, cache = LEVER_SETS[self.levers]
-        return Scenario("k2", self.die, self.p2, spec, cache)
+        return Scenario("k2", self.die, self.p2, spec, cache, self.zipf)
 
 
 def bytes_breakdown(model: str = "k2") -> dict:
@@ -215,7 +216,7 @@ def pj_needed(sensed_bytes: float, dram_bytes: float, power_w: float,
 
 def cases(die_caps=(16, 32)) -> list[Case]:
     out = []
-    for die, p2, lev in itertools.product(("ro3", "ro5", "qlc"), (True, False), LEVER_SETS):
+    for die, p2, lev in itertools.product(("ro2", "ro3", "ro5", "qlc"), (True, False), LEVER_SETS):
         for n in die_caps:
             c = Case(die, p2, lev, n)
             if n >= min_dies(c.scenario):
@@ -354,12 +355,59 @@ def report(rows: list[dict]) -> str:
     return "\n".join(L) + "\n"
 
 
+LOCALITY_BASE = Case("ro3", True, "opt", 32)  # the fastest middle case, P2, all levers
+
+
+def locality_cases(base: Case = LOCALITY_BASE) -> list[tuple[str, Case]]:
+    """The base case at the Zipf exponents PACER's hits imply (``routing_locality``), beside
+    uniform routing with the same cache and the Zipf 1 the earlier results assumed."""
+    from .routing_locality import PACER_CACHE_SHARE, PACER_HITS, fitted_exponents
+
+    out = [("均匀路由（无局部性）", replace(base, zipf=0.0)), ("以前假设 Zipf 1", replace(base, zipf=1.0))]
+    for k, (lo, hi) in fitted_exponents().items():
+        f = PACER_CACHE_SHARE[k]
+        out.append((f"PACER {PACER_HITS[0]:.0%}，缓存占 {f:.0%}", replace(base, zipf=lo)))
+        out.append((f"PACER {PACER_HITS[1]:.0%}，缓存占 {f:.0%}", replace(base, zipf=hi)))
+    seen, uniq = set(), []
+    for label, c in out:
+        if c.zipf not in seen:
+            seen.add(c.zipf)
+            uniq.append((label, c))
+    return uniq
+
+
+def locality_report(pairs: list[tuple[str, dict]]) -> str:
+    from .routing_locality import PACER_NOTES, routed_hit_rate
+
+    cfg = make_config(PRESET, "k2")
+    from .explore import cached_per_layer
+    routed_cached = max(0, cached_per_layer(cfg, CACHE_GB) - 1)  # the shared expert comes first
+    L = ["", "## 专家路由局部性：按 PACER 校准（2026-12-27）", "",
+         "PACER 测到 batch 1 时 53% 到 90% 的读已在缓存里，但那是 B200 封装的大缓存（约占专家的三成）加预测保护；"
+         f"手机的 {CACHE_GB:g} GB 缓存每层只放共享专家和 {routed_cached} 个路由专家（384 个里）。"
+         "所以不直接搬命中率，而是反推路由的 Zipf 指数：缓存占专家 10% / 30% / 50% 时，"
+         "要多偏的路由才能有 PACER 的命中率；再看这个指数下手机缓存能命中多少。"
+         "PACER 的命中里有一部分是预取的，所以反推的指数偏高（偏乐观）。", ""]
+    L += [f"- {a}：{b}" + (f"，{c}" if c else "") for a, b, c in PACER_NOTES]
+    L += ["", "| 情形 | Zipf 指数 | 手机缓存命中（路由专家） | 只看 die（ms） | 感测 GB/token | 中间加字线（ms） | 乐观加字线（ms） |",
+          "| --- | --- | --- | --- | --- | --- | --- |"]
+    for label, r in pairs:
+        h = routed_hit_rate(round(r["zipf"], 4), routed_cached)
+        L.append(f"| {label} | {r['zipf']:g} | {h:.0%} | {r['T_sim_s'] * 1e3:.0f} | {r['sensed_GB']:.1f} | "
+                 f"{r['T_mid_wl_s'] * 1e3:.0f} | {r['T_opt_wl_s'] * 1e3:.0f} |")
+    return "\n".join(L) + "\n"
+
+
 def phone_package(out_dir: str | Path, moe_layers: int | None = 6, workers: int | None = None,
                   reduced: bool = False) -> list[dict]:
     out_dir = Path(out_dir)
     cs = [Case("qlc", True, "opt", 16)] if reduced else cases()
     rows = run_all(cs, moe_layers, workers)
+    loc = locality_cases(Case("qlc", True, "opt", 16) if reduced else LOCALITY_BASE)
+    loc_rows = run_all([c for _, c in loc], moe_layers, workers)
     from .sweep import write_csv
     write_csv(rows, out_dir / "phone_package.csv")
-    (out_dir / "phone_package.md").write_text(report(rows))
+    write_csv(loc_rows, out_dir / "phone_locality.csv")
+    (out_dir / "phone_package.md").write_text(
+        report(rows) + locality_report([(lab, r) for (lab, _), r in zip(loc, loc_rows)]))
     return rows

@@ -47,7 +47,7 @@ def test_cache_never_slows_a_token_much_and_helps_with_locality():
 
 def test_scenarios_and_dram():
     scs = scenarios()
-    assert len(scs) == len(set(scs)) == 2 * 3 * 2 * 3 * 4
+    assert len(scs) == len(set(scs)) == 2 * 4 * 2 * 3 * 4
     p1 = Scenario("k2", "ro3", False, "none", "none")
     p2 = Scenario("k2", "ro3", True, "none", "none")
     assert dram_resident_GB(p1) > dram_resident_GB(p2)

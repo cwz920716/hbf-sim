@@ -90,6 +90,21 @@ def cmd_phone_package(a) -> int:
     return 0
 
 
+def cmd_ecc_phone(a) -> int:
+    from .ecc_phone import ecc_phone
+    rows = ecc_phone(a.out, moe_layers=a.moe_layers, workers=a.workers, reduced=a.reduced)
+    print(f"{len(rows)} cases; wrote {Path(a.out) / 'ecc_phone.csv'} and "
+          f"{Path(a.out) / 'ecc_phone.md'}")
+    return 0
+
+
+def cmd_periphery_bitline(a) -> int:
+    from .periphery_bitline import periphery_bitline
+    rows = periphery_bitline(a.results, a.out)
+    print(f"{len(rows)} rows; wrote {Path(a.out) / 'periphery_bitline.md'}")
+    return 0
+
+
 def cmd_plot(a) -> int:
     from .plots import plot_all
     for p in plot_all(a.results, a.out):
@@ -178,11 +193,26 @@ def main(argv=None) -> int:
     k.add_argument("--reduced", action="store_true", help="one case only, for CI")
     k.set_defaults(fn=cmd_phone_package)
 
+    e = sub.add_parser("ecc-phone", help="exploratory: phone K2 token time and power across "
+                                          "RBER, ECC variant, decode latency and code strength")
+    e.add_argument("--out", default="results")
+    e.add_argument("--moe-layers", type=int, default=6,
+                   help="MoE layers simulated per pass, scaled to all (default 6)")
+    e.add_argument("--workers", type=int, default=None)
+    e.add_argument("--reduced", action="store_true", help="two cases only, for CI")
+    e.set_defaults(fn=cmd_ecc_phone)
+
     d = sub.add_parser("read-disturb", help="exploratory: refresh only while charging, from the "
                                             "phone-package CSV (placeholders, not judged)")
     d.add_argument("results", nargs="?", default="results")
     d.add_argument("--out", default="results")
     d.set_defaults(fn=cmd_read_disturb)
+
+    pb = sub.add_parser("periphery-bitline", help="exploratory: periphery supply and bitline levers "
+                                                  "on the phone case, from the phone-package CSV")
+    pb.add_argument("results", nargs="?", default="results")
+    pb.add_argument("--out", default="results")
+    pb.set_defaults(fn=cmd_periphery_bitline)
 
     p = sub.add_parser("plot", help="draw the plots from the CSVs")
     p.add_argument("results", nargs="?", default="results")

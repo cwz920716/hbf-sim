@@ -23,7 +23,10 @@ figures found, most of them for planar SLC, and they span two orders of magnitud
 from __future__ import annotations
 
 # Reads per block before a refresh, by end. Sources in LIMIT_SOURCES.
-READ_LIMIT = {"opt": 4.8e6, "mid": 1.0e6, "pess": 1.0e5, "worst": 1.0e4}
+# The end-of-life value (1e4, Swissbit) was dropped on 2026-12-27: the user, "不用考虑寿命末期，
+# 手机用不到". A phone rewrites its pSLC at most once a night (``night_refresh``), so over
+# ``PHONE_YEARS`` it uses a few percent of the cycles below (``phone_wear``) and stays near fresh.
+READ_LIMIT = {"opt": 4.8e6, "mid": 1.0e6, "pess": 1.0e5}
 
 # Program plus erase energy per bit refreshed, pJ (Grupp et al. MICRO 2009, planar SLC chips,
 # whole chip: program 0.41-1.01 nJ/bit, erase 0.011-0.093 nJ/bit).
@@ -34,12 +37,22 @@ PSLC_PE_CYCLES = {"opt": 1.0e5, "mid": 3.0e4, "pess": 2.0e4}
 
 T_PROG_US = 200.0  # pSLC page program time, placeholder
 
+PHONE_YEARS = 5.0  # years a phone is used (placeholder)
+
+
+def phone_wear(rewrites_per_day: float, pe_cycles: float, years: float = PHONE_YEARS) -> dict:
+    """Program/erase cycles a block uses over a phone's life, and that as a share of its
+    endurance: how worn the flash ever gets, which is what sets its read-disturb limit and
+    raw bit error rate (not the end-of-life values)."""
+    cycles = rewrites_per_day * 365.0 * years
+    return {"cycles": cycles, "share": cycles / pe_cycles}
+
 LIMIT_SOURCES = [
     ("SLC 刷新前读次数，约 100 万", "Micron（Cooke 2007，经验值；MLC 约 10 万）",
      "https://cushychicken.github.io/assets/cooke_inconvenient_truths.pdf"),
     ("读干扰开始出错：约 25 万到 480 万次", "Grupp 等 MICRO 2009，平面 SLC 和 MLC 芯片实测",
      "https://cmrr-star.ucsd.edu/static/pubs/flash_characterization.pdf"),
-    ("SLC 刷新阈值：新片 10 万次，寿命末期 1 万次", "Swissbit 可靠性资料",
+    ("SLC 刷新阈值：新片 10 万次（寿命末期 1 万次，手机用不到，不再算）", "Swissbit 可靠性资料",
      "https://sc-c.digikeyassets.com/-/media/Images/Product%20Highlights/S/Swissbit/Memory%20Storage%20Solutions/pdf/swissbit-reliability-data-integrity.pdf"),
     ("SLC HBF 刷新间隔 10 万到 100 万次；自己模拟首次触发中位 421 万次", "HBFresh（Zhu 等 2026，arXiv 2611.36929）",
      "https://arxiv.org/abs/2611.36929"),
@@ -182,10 +195,12 @@ def night_table(rows: list[dict]) -> str:
              "由 `python -m hbf_sim read-disturb` 从 `results/phone_package.csv` 生成。",
              "每档上限乘以两项占位的放大倍数（调读参考电压、纠错加模型容错），再看一天的读能不能等到夜里充电时再刷新。",
              f"占位：夜里 {NIGHT_HOURS:.0f} 小时、闪存可用 {NIGHT_POWER_W:.0f} W、写一页 {T_PROG_US:.0f} µs、"
-             f"写擦寿命 {PSLC_PE_CYCLES['pess']:.0f} 次（保守端）、写加擦能耗按各档。", ""]
+             f"写擦寿命 {PSLC_PE_CYCLES['pess']:.0f} 次（保守端）、写加擦能耗按各档、手机用 {PHONE_YEARS:.0f} 年。",
+             "不再算寿命末期那档（1 万次）：手机实际磨损见最后一列，是用 "
+             f"{PHONE_YEARS:.0f} 年的写擦次数和它占写擦寿命的比例。", ""]
     lines += ["| 每 token | 刷新前读次数 | 做什么 | 有效上限 | 每天用 | 一天每块读 | 几天刷一次 | "
-              "每 token（ms） | 夜里刷新（分钟 / Wh） | 寿命（年） |",
-              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+              f"每 token（ms） | 夜里刷新（分钟 / Wh） | 寿命（年） | 用 {PHONE_YEARS:.0f} 年的写擦（次 / 占寿命） |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in rows:
         stored = float(r["stored_GB"]) * 1e9
         prog = float(r["prog_GBps"])
@@ -199,6 +214,7 @@ def night_table(rows: list[dict]) -> str:
                 for h in USE_HOURS_PER_DAY:
                     rate = block_reads_per_s(pages, sensed / float(r["T_s"]), stored)
                     n = night_refresh(lim_eff, rate, h, stored, prog, e_pe, PSLC_PE_CYCLES["pess"])
+                    w = phone_wear(n["rewrites_per_day"], PSLC_PE_CYCLES["pess"])
                     if n["night_ok"]:
                         t_ms = float(r["T_s"]) * 1e3
                         every = f"{n['days_between']:.0f}" if n["days_between"] < 100 else f"{n['days_between']:.0e}"
@@ -215,12 +231,14 @@ def night_table(rows: list[dict]) -> str:
                     lines.append(
                         f"| {r['label']} | {lim:.2g} | {MEASURE_LABEL[m]} | {lim_eff:.1e} | {h:.0f} h | "
                         f"{n['daily_reads']:.1e} | {every} | {t_ms:.0f} | "
-                        f"{n['night_minutes']:.0f} / {n['night_energy_Wh']:.2f} | {n['years']:.0f} |")
+                        f"{n['night_minutes']:.0f} / {n['night_energy_Wh']:.2f} | {n['years']:.0f} | "
+                        f"{w['cycles']:.0f} / {w['share']:.0%} |")
     return "\n".join(lines) + "\n"
 
 
 def phone_rows(csv_path: str) -> list[dict]:
-    """The fastest 32-die case of the middle and optimistic wordline ends, from the phone CSV."""
+    """The fastest 32-die case of the middle (3 us die) and optimistic (2 us die) wordline ends,
+    from the phone CSV."""
     import csv
 
     from .flash_energy import array_params
@@ -230,11 +248,14 @@ def phone_rows(csv_path: str) -> list[dict]:
     dies = 32 if any(r["n_dies"] == "32" for r in rows) else max(int(r["n_dies"]) for r in rows)
     rows = [r for r in rows if int(r["n_dies"]) == dies]
     out = []
-    for end, label in (("mid_wl", "中间"), ("opt_wl", "乐观")):
-        b = min(rows, key=lambda r: float(r[f"T_{end}_s"]))
+    # each end on its own die: the middle on the 3 us die, the optimistic on the 2 us one
+    for end, label, die_key in (("mid_wl", "中间", "ro3"), ("opt_wl", "乐观", "ro2")):
+        pick = [r for r in rows if r["die"] == die_key] or rows
+        b = min(pick, key=lambda r: float(r[f"T_{end}_s"]))
         fk, pk = ENDS[end]
         p = array_params(fk, float(b["hold_pages"]))
-        die = {"ro3": (16, 4096, 3.0), "ro5": (16, 4096, 5.0), "qlc": (6, 16384, 20.0)}[b["die"]]
+        die = {"ro2": (16, 4096, 2.0), "ro3": (16, 4096, 3.0), "ro5": (16, 4096, 5.0),
+               "qlc": (6, 16384, 20.0)}[b["die"]]
         stored = 572.2472448e9 + (4.353306624e9 if b["p2"] == "True" else 0.0)
         out.append({
             "label": f"{label} {dies} 颗 {float(b[f'T_{end}_s']) * 1e3:.0f} ms", "gain_end": end[:-3],

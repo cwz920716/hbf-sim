@@ -391,6 +391,8 @@ def simulate(cfg: RunConfig, lev: Levers, moe_layers: int | None = 6) -> dict:
         lr = simulate_layer(plan, fp, before, rt, re_, rf)
         acc["pages"] += lr.pages
         acc["decodes"] += lr.decodes
+        acc["resenses"] += lr.resenses
+        acc["fixups"] += lr.fixups
         if not dense:
             return lr.flash, lr.io
         end = lr.t_h - fp.io_lat  # outputs gathered; the empty h transfer is not counted
@@ -496,6 +498,9 @@ def simulate(cfg: RunConfig, lev: Levers, moe_layers: int | None = 6) -> dict:
                                  + hits_dram * cfg.sizes.expert_bytes * scale) / tk,
         "flash_bytes_sensed_per_token": acc["pages"] * cfg.page_bytes / tk,
         "moe_bytes_sensed_per_token": moe_pages * cfg.page_bytes / tk,
+        "decodes_per_token": acc["decodes"] * scale / tk,
+        "resenses_per_token": acc["resenses"] * scale / tk,
+        "fixups_per_token": acc["fixups"] * scale / tk,
         "status": UNCALIBRATED,
     })
     return row

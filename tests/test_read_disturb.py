@@ -48,3 +48,15 @@ def test_night_refresh():
     # a day's reads past the limit: every block rewritten more than once a day
     m = night_refresh(1e5, 100.0, 1.0, 600e9, 10.0, 700.0, 2e4)
     assert not m["night_ok"] and m["rewrites_per_day"] == pytest.approx(3.6)
+
+
+def test_no_end_of_life_tier():
+    # 2026-12-27: the phone never reaches end of life, so the 1e4 tier is gone
+    assert set(READ_LIMIT) == {"opt", "mid", "pess"}
+
+
+def test_phone_wear():
+    from hbf_sim.read_disturb import PHONE_YEARS, phone_wear
+    w = phone_wear(1.0, 2e4)
+    assert w["cycles"] == pytest.approx(365 * PHONE_YEARS)
+    assert w["share"] == pytest.approx(365 * PHONE_YEARS / 2e4)
