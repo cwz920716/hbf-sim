@@ -66,6 +66,73 @@ class FlashParams:
     t_dec: float
     t_ctrl: float
     prediction: bool = False
+    state: "StateTiming | None" = None  # None: every page takes tR (the fixed model)
+
+
+@dataclass(frozen=True)
+class StateTiming:
+    """Read time by the plane's retained wordline and block state (HBFound, arXiv 2612.39128).
+
+    A plane keeps the wordline and block of its last read. The next page on the same wordline
+    (another string of it) takes ``t_wl``; on another wordline of the same block, ``t_blk``;
+    in another block, the die's full ``tR``. The two fast cases also pay ``t_cmd`` for the
+    command (HBFound: 290 ns setup + 20 ns). Pages of one run (one expert's phase on one plane)
+    sit block-local, string by string along a wordline, then the next wordline. ``layout``
+    says when a new run starts in another block: "id" (experts stored by id, co-activated
+    experts rarely share a block: every run opens a block), "coact" (co-activated experts of a
+    layer share a block: one opening per phase, more only when a phase outgrows a block), or
+    "coact_half" (half of the run boundaries open a block). Times in seconds.
+    """
+
+    t_wl: float = 0.25e-6
+    t_blk: float = 0.35e-6
+    t_cmd: float = 0.31e-6
+    strings: int = 4  # strings per wordline (pages read with the wordline kept)
+    pages_per_block: int = 256
+    layout: str = "id"
+
+
+def state_times(plan, fp: "FlashParams", rng: np.random.Generator) -> tuple[list[list], list[int]]:
+    """Sense times per plane in the order the planes sense (phase A runs, then phase B), and
+    the count of block openings, same-block and same-wordline reads."""
+    st = fp.state
+    n_act = len(plan.experts)
+    out, counts = [], [0, 0, 0]
+    u = np.random.default_rng(int(rng.integers(1 << 62)))
+    for p in range(plan.n_planes):
+        runs = [int(plan.pages_a[s, p]) for s in range(n_act)]
+        runs_b = [int(plan.pages_b[s, p]) for s in range(n_act)]
+        cls: list[int] = []
+        for phase in (runs, runs_b):
+            pos = None  # page index within the open block; None: no block open for this phase
+            for n in phase:
+                if n == 0:
+                    continue
+                if pos is None or st.layout == "id" or (st.layout == "coact_half" and u.random() < 0.5):
+                    pos = 0
+                    new = True
+                else:
+                    new = False
+                for k in range(n):
+                    if pos >= st.pages_per_block:
+                        pos, new = 0, True
+                    if new:
+                        cls.append(0)
+                        new = False
+                    elif pos % st.strings:
+                        cls.append(2)
+                    else:
+                        cls.append(1)
+                    pos += 1
+        c = np.asarray(cls, dtype=np.int64)
+        for i in range(3):
+            counts[i] += int((c == i).sum())
+        base = np.where(c == 0, fp.tR, np.where(c == 1, st.t_blk, st.t_wl) + st.t_cmd)
+        if fp.tR_cv > 0 and len(c):
+            s2 = np.log1p(fp.tR_cv ** 2)
+            base = base * rng.lognormal(-s2 / 2, np.sqrt(s2), len(c))
+        out.append(base.tolist())
+    return out, counts
 
 
 @dataclass
@@ -84,6 +151,10 @@ class LayerResult:
     scale_cw: int
     max_pages: int
     mean_pages: float
+    sense_s: float = 0.0  # summed sense time of the pages sensed (fix-ups included)
+    opens: int = 0  # block openings (state timing only)
+    same_blk: int = 0
+    same_wl: int = 0
 
     @property
     def flash(self) -> float:
@@ -121,7 +192,11 @@ def simulate_layer(plan: LayerPlan, fp: FlashParams, t_main: float,
     ntot = list(nAB)
     npre = plan.npre(fp.prediction)
     total = sum(ntot)
-    tr = _split(sample_tr(rng_tr, fp.tR, fp.tR_cv, total), ntot)
+    if fp.state is None:
+        tr = _split(sample_tr(rng_tr, fp.tR, fp.tR_cv, total), ntot)
+        cls_counts = [total, 0, 0]
+    else:
+        tr, cls_counts = state_times(plan, fp, rng_tr)
 
     var = fp.variant
     L, cap, t_mac = fp.latches, fp.cap, fp.t_mac
@@ -511,4 +586,5 @@ def simulate_layer(plan: LayerPlan, fp: FlashParams, t_main: float,
         t_main=t_main, t_x=t_x, t_a=st["t_a"], t_h=st["t_h"], t_b=st["t_b"],
         t_end=st["gath_b"], pages=sum(ntot), resenses=st["resenses"], fixups=st["fixups"],
         decodes=decodes, uncorrectable=unc, scale_cw=scale_cw, max_pages=max(tot),
-        mean_pages=sum(tot) / Np)
+        mean_pages=sum(tot) / Np, sense_s=float(sum(sum(x) for x in tr)),
+        opens=cls_counts[0], same_blk=cls_counts[1], same_wl=cls_counts[2])

@@ -142,6 +142,13 @@ def cmd_llm_nand(a) -> int:
     return 0
 
 
+def cmd_state_read(a) -> int:
+    from .state_read import state_read
+    state_read(a.out, reduced=a.reduced)
+    print(f"wrote {Path(a.out) / 'state_read.md'}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="hbf_sim", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -225,6 +232,11 @@ def main(argv=None) -> int:
     q.add_argument("--out", default="results")
     q.add_argument("--reduced", action="store_true", help="favourable baseline only, for CI")
     q.set_defaults(fn=cmd_llm_nand)
+    q = sub.add_parser("state-read", help="exploratory: read time by wordline and block state "
+                                          "(HBFound) and per-token expert count and bit width")
+    q.add_argument("--out", default="results")
+    q.add_argument("--reduced", action="store_true", help="few rows, favourable baseline, for CI")
+    q.set_defaults(fn=cmd_state_read)
 
     p = sub.add_parser("plot", help="draw the plots from the CSVs")
     p.add_argument("results", nargs="?", default="results")

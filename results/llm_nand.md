@@ -18,6 +18,8 @@
 | 基线（baseline） |  | 13.26 | 28.8 | 1.40 / 2.52 / 5.30 | 34 / 91 / 280 | 10.9 |
 | 位平面存储 + 按门控分数降精度（bit-plane layout + gate-score precision） | 可达 | 11.47 | 26.0 | 1.40 / 2.52 / 5.30 | 30 / 81 / 245 | 12.3 |
 | 位平面存储 + 按门控分数降精度（bit-plane layout + gate-score precision） | 激进 | 10.13 | 23.9 | 1.40 / 2.52 / 5.30 | 28 / 73 / 219 | 13.6 |
+| 按 token 选专家个数和位宽（joint expert count and precision） | 可达 | 5.65 | 16.9 | 1.40 / 2.52 / 5.30 | 19 / 48 / 133 | 21.0 |
+| 按 token 选专家个数和位宽（joint expert count and precision） | 激进 | 4.92 | 15.7 | 1.40 / 2.52 / 5.30 | 18 / 43 / 119 | 23.0 |
 | 按激活稀疏跳页（activation-sparsity page skipping） | 可达 | 12.28 | 27.2 | 1.40 / 2.52 / 5.30 | 32 / 86 / 261 | 11.7 |
 | 按激活稀疏跳页（activation-sparsity page skipping） | 激进 | 11.69 | 26.3 | 1.40 / 2.52 / 5.30 | 31 / 82 / 249 | 12.1 |
 | 放宽感测时序（relaxed sensing timing） | 可达 | 13.26 | 23.6 | 1.14 / 2.26 / 5.04 | 29 / 84 / 267 | 12.0 |
@@ -34,6 +36,8 @@
 | 全部（模型侧 + 芯片侧） | 激进 | 8.98 | 9.8 | 0.79 / 1.67 / 4.45 | 18 / 49 / 169 | 20.3 |
 | 只改芯片（模型不动） | 可达 | 13.26 | 15.8 | 0.95 / 1.93 / 4.72 | 26 / 74 / 252 | 13.6 |
 | 只改芯片（模型不动） | 激进 | 13.26 | 11.5 | 0.79 / 1.67 / 4.45 | 23 / 66 / 239 | 15.2 |
+| 全部，降精度换成按 token 选个数和位宽 | 可达 | 5.30 | 10.7 | 0.95 / 1.93 / 4.72 | 16 / 39 / 115 | 25.9 |
+| 全部，降精度换成按 token 选个数和位宽 | 激进 | 4.46 | 8.9 | 0.79 / 1.67 / 4.45 | 14 / 32 / 96 | 31.1 |
 | 全部可达 + 加 PR #9 位线远端（另一项工作在细算） | 可达 | 10.64 | 13.3 | 0.77 / 0.86 / 1.08 | 20 / 36 / 66 | 27.7 |
 
 基线中间档每 bit：位线 1.01、单元电流 0.09、字线 0.058、感测放大器 0.33、固定外围 0.52、plane 偏置 0.52，合计 2.52 pJ。
@@ -47,6 +51,8 @@
 | 基线（baseline） |  | 18.01 | 42.3 | 1.40 / 2.52 / 5.30 | 42 / 110 / 357 | 9.1 |
 | 位平面存储 + 按门控分数降精度（bit-plane layout + gate-score precision） | 可达 | 16.08 | 39.3 | 1.40 / 2.52 / 5.30 | 39 / 99 / 320 | 10.1 |
 | 位平面存储 + 按门控分数降精度（bit-plane layout + gate-score precision） | 激进 | 14.64 | 37.0 | 1.40 / 2.52 / 5.30 | 37 / 90 / 292 | 11.1 |
+| 按 token 选专家个数和位宽（joint expert count and precision） | 可达 | 9.82 | 29.4 | 1.40 / 2.52 / 5.30 | 29 / 63 / 199 | 16.0 |
+| 按 token 选专家个数和位宽（joint expert count and precision） | 激进 | 9.04 | 28.2 | 1.40 / 2.52 / 5.30 | 28 / 58 / 184 | 17.2 |
 | 按激活稀疏跳页（activation-sparsity page skipping） | 可达 | 16.87 | 40.5 | 1.40 / 2.52 / 5.30 | 41 / 103 / 335 | 9.7 |
 | 按激活稀疏跳页（activation-sparsity page skipping） | 激进 | 16.19 | 39.5 | 1.40 / 2.52 / 5.30 | 39 / 99 / 322 | 10.1 |
 | 放宽感测时序（relaxed sensing timing） | 可达 | 18.01 | 35.2 | 1.14 / 2.26 / 5.04 | 35 / 99 / 340 | 10.1 |
@@ -63,6 +69,8 @@
 | 全部（模型侧 + 芯片侧） | 激进 | 13.28 | 16.5 | 0.79 / 1.67 / 4.45 | 18 / 57 / 225 | 17.6 |
 | 只改芯片（模型不动） | 可达 | 18.01 | 24.6 | 0.95 / 1.93 / 4.72 | 26 / 86 / 319 | 11.7 |
 | 只改芯片（模型不动） | 激进 | 18.01 | 18.6 | 0.79 / 1.67 / 4.45 | 22 / 75 / 301 | 13.4 |
+| 全部，降精度换成按 token 选个数和位宽 | 可达 | 9.37 | 18.7 | 0.95 / 1.93 / 4.72 | 19 / 48 / 170 | 21.0 |
+| 全部，降精度换成按 token 选个数和位宽 | 激进 | 8.42 | 15.6 | 0.79 / 1.67 / 4.45 | 16 / 38 / 146 | 26.2 |
 | 全部可达 + 加 PR #9 位线远端（另一项工作在细算） | 可达 | 15.11 | 21.5 | 0.77 / 0.86 / 1.08 | 22 / 36 / 69 | 27.9 |
 
 基线中间档每 bit：位线 1.01、单元电流 0.09、字线 0.058、感测放大器 0.33、固定外围 0.52、plane 偏置 0.52，合计 2.52 pJ。
@@ -71,6 +79,8 @@
 
 - 位平面存储 + 按门控分数降精度（bit-plane layout + gate-score precision）（可达）：HOBBIT：Mixtral 上 30% 专家用低精度、3% 跳过，GSM8K 和 TruthfulQA 掉不到 1%
 - 位平面存储 + 按门控分数降精度（bit-plane layout + gate-score precision）（激进）：MatMoE：路由专家平均 2.75 bit，高位切片（MSB slicing）
+- 按 token 选专家个数和位宽（joint expert count and precision）（可达）：Lee 等 arXiv 2612.31103：Qwen3-30B-A3B，预算 10 bit 平均 3.31 个专家，比 BF16 掉 1.3 到 3.0 个百分点；和门控分数降精度不叠加
+- 按 token 选专家个数和位宽（joint expert count and precision）（激进）：预算 8 bit，专家个数按比例假设 2.65（占位）
 - 按激活稀疏跳页（activation-sparsity page skipping）（可达）：TEAL 25% 稀疏，只跳阶段 B
 - 按激活稀疏跳页（activation-sparsity page skipping）（激进）：TEAL 40% 稀疏，只跳阶段 B
 - 放宽感测时序（relaxed sensing timing）（可达）：Park 等 ASPLOS 2021：预充电（tPRE）减 40%，tR 减 25%（12 个月保持、2K 次写擦的最坏情况）
@@ -90,6 +100,7 @@
 - MatMoE (2026), Matryoshka MoE, bit-plane nested experts: https://arxiv.org/abs/2611.01704
 - Matryoshka Quantization (Nair et al. 2025), MSB slicing int8/int4/int2: https://arxiv.org/abs/2502.06786
 - Any-Precision LLM (Park et al. ICML 2024), bit-plane layout: https://arxiv.org/abs/2402.10517
+- Lee, Kim, Han (arXiv 2612.31103), joint expert count and precision per token: https://arxiv.org/abs/2612.31103
 - TEAL (Liu et al. ICLR 2025), training-free activation sparsity: https://arxiv.org/abs/2408.14690
 - LLM in a flash (Alizadeh et al. 2023), sparsity to read less from flash: https://arxiv.org/abs/2312.11514
 - Park et al. ASPLOS 2021, read timing reduction (tPRE -40%, tR -25%): https://arxiv.org/abs/2104.09611

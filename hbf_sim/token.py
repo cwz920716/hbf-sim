@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .config import RunConfig
-from .flash import VARIANTS, FlashParams, simulate_layer
+from .flash import VARIANTS, FlashParams, StateTiming, simulate_layer
 from .formulas import code_model, dram_bytes, flash_formula, kappa_cfg
 from .layout import build_plan, choose_experts, popularity
 from .mainchip import lm_head_time, main_times
@@ -26,11 +26,18 @@ def flash_params(cfg: RunConfig) -> FlashParams:
     code = code_model(cfg) if cfg.rber > 0 else None
     cap = max(1, int(round(cfg.sense_cap * cfg.planes)))
     io_bw = cfg.io_GBps * 1e9 if cfg.io_GBps > 0 else math.inf
+    state = None
+    if cfg.read_timing == "state":
+        state = StateTiming(cfg.t_wl_us * 1e-6, cfg.t_blk_us * 1e-6, cfg.t_cmd_us * 1e-6,
+                            cfg.strings_per_wl, cfg.pages_per_block, cfg.state_layout)
+    elif cfg.read_timing != "fixed":
+        raise ValueError(f"read_timing {cfg.read_timing!r}")
+    t_mac = cfg.t_mac_us * 1e-6 if cfg.t_mac_us > 0 else cfg.beta_p * cfg.tR
     return FlashParams(
-        tR=cfg.tR, tR_cv=cfg.tR_cv, latches=cfg.latches, cap=cap, t_mac=cfg.beta_p * cfg.tR,
+        tR=cfg.tR, tR_cv=cfg.tR_cv, latches=cfg.latches, cap=cap, t_mac=t_mac,
         io_bw=io_bw, io_lat=cfg.io_lat_us * 1e-6, variant=VARIANTS[cfg.ecc_variant], code=code,
         decoders=cfg.decoders, t_dec=cfg.t_dec_us * 1e-6, t_ctrl=cfg.t_ctrl_us * 1e-6,
-        prediction=cfg.routing_prediction)
+        prediction=cfg.routing_prediction, state=state)
 
 
 def rng_streams(seed: int) -> list[np.random.Generator]:

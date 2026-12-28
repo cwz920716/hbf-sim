@@ -86,6 +86,13 @@ CHANGES = [
     Change("bitplane", "位平面存储 + 按门控分数降精度（bit-plane layout + gate-score precision）",
            "同上", "aggr", routed_x=BITPLANE_AGGR,
            note="MatMoE：路由专家平均 2.75 bit，高位切片（MSB slicing）"),
+    Change("jointkb", "按 token 选专家个数和位宽（joint expert count and precision）",
+           "每个 token 每层按比特预算同时定专家个数和每个专家的位宽", "real",
+           routed_x=(10 + 0.5 * 3.31) / 36,
+           note="Lee 等 arXiv 2612.31103：Qwen3-30B-A3B，预算 10 bit 平均 3.31 个专家，比 BF16 掉 1.3 到 3.0 个百分点；"
+                "和门控分数降精度不叠加"),
+    Change("jointkb", "按 token 选专家个数和位宽（joint expert count and precision）", "同上", "aggr",
+           routed_x=(8 + 0.5 * 2.65) / 36, note="预算 8 bit，专家个数按比例假设 2.65（占位）"),
     Change("sparse", "按激活稀疏跳页（activation-sparsity page skipping）",
            "阶段 A 算完就知道 down 投影的哪些输入接近 0", "real",
            routed_x=SPARSE_REAL, shared_x=SPARSE_REAL, note="TEAL 25% 稀疏，只跳阶段 B"),
@@ -120,8 +127,11 @@ CHANGES = [
 COMBOS = {
     "real": ["bitplane", "sparse", "timing", "planes", "sa", "vpass", "overlap"],
     "energy_only": ["timing", "planes", "sa", "vpass"],  # die changes only, model untouched
+    # joint count and precision in place of gate-score precision (both pick the bit widths)
+    "real_joint": ["jointkb", "sparse", "timing", "planes", "sa", "vpass", "overlap"],
 }
-COMBO_LABEL = {"real": "全部（模型侧 + 芯片侧）", "energy_only": "只改芯片（模型不动）"}
+COMBO_LABEL = {"real": "全部（模型侧 + 芯片侧）", "energy_only": "只改芯片（模型不动）",
+               "real_joint": "全部，降精度换成按 token 选个数和位宽"}
 # A pointer, not this module's work: the bitline far end of PR #9 (``flash_energy.BITLINE_KNOBS``:
 # 1 mm segments, 0.3 V swing, 1.0 V supply, 100 fJ sense amplifier) on top of every change here.
 # The bitline levers are being worked out properly elsewhere (task "手机 20 ms 组合扫描").
@@ -132,6 +142,7 @@ SOURCES = {
     "MatMoE (2026), Matryoshka MoE, bit-plane nested experts": "https://arxiv.org/abs/2611.01704",
     "Matryoshka Quantization (Nair et al. 2025), MSB slicing int8/int4/int2": "https://arxiv.org/abs/2502.06786",
     "Any-Precision LLM (Park et al. ICML 2024), bit-plane layout": "https://arxiv.org/abs/2402.10517",
+    "Lee, Kim, Han (arXiv 2612.31103), joint expert count and precision per token": "https://arxiv.org/abs/2612.31103",
     "TEAL (Liu et al. ICLR 2025), training-free activation sparsity": "https://arxiv.org/abs/2408.14690",
     "LLM in a flash (Alizadeh et al. 2023), sparsity to read less from flash": "https://arxiv.org/abs/2312.11514",
     "Park et al. ASPLOS 2021, read timing reduction (tPRE -40%, tR -25%)": "https://arxiv.org/abs/2104.09611",

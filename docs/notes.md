@@ -9,6 +9,26 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 ---
 
+## 2026-12-28（周报两条）: 读延迟按字线和块状态计时；按 token 选专家个数和位宽（探索性，不评判）
+
+### 本次结束时的状态
+
+- 分支 `milestone/hbfound-joint-kb`，基于 main（1404b84）。用户说“把前两条加进模拟器”（12-28 周报的第 1、2 条）。
+- `hbf_sim/flash.py` 加 `StateTiming`：按 plane 保留的字线和块给每页计时（`read_timing="state"`，默认仍是固定 tR）；
+  新模块 `hbf_sim/state_read.py`、命令 `state-read`；`llm-nand` 加“按 token 选专家个数和位宽”一项和一个组合。
+- 结果（未校准）：只看 die 29 → 14 到 21 ms；中间档 91 → 58 到 65 ms（靠外围随感测时间省的假设，不靠它是 85 到 88 ms）；
+  加按 token 选个数和位宽（预算 10）到 26 ms。
+
+### 决定
+
+| # | 决定 | 理由 | 状态 |
+| --- | --- | --- | --- |
+| D85 | 读延迟按状态计时：同字线 250 ns、同块 350 ns，快读另加 310 ns 命令开销；换块用 die 的 tR | HBFound 摘要 + VLSI Korea 转述（原文 PDF 没读到）；XL-FLASH 上没验证，另跑慢一倍一档 | proposed |
+| D86 | 读变快时外围能耗随平均感测时间降，字线斜坡按每次开块的页数分摊 | 和 `llm-nand` 里 tR 缩短的算法一致；HBFound 没算能耗；中间档结论靠这条 | proposed |
+| D87 | 按 token 选专家个数和位宽替代门控分数降精度（不叠加）；预算 10 bit、3.31 个专家，路由字节 × 0.32 | Lee 等 arXiv 2612.31103 表 1；精度是 Qwen3-30B-A3B 上的，K2 未验证 | proposed |
+
+---
+
 ## 2026-12-27（相关工作的三条数据）: 读延迟三档、重读、路由局部性（探索性，不评判）
 
 ### 本次结束时的状态

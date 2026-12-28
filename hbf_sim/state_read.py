@@ -1,0 +1,247 @@
+"""Exploratory: read time by wordline and block state, and per-token expert count and bit width.
+
+Asked for on 2026-12-28 ("把前两条加进模拟器"), from the weekly related-work report:
+
+1. **HBFound** (Xu, Li, Xie, arXiv 2612.39128): a 3D NAND read is not a fixed tR. A plane keeps
+   the wordline and block of its last read; another page on the same wordline takes about 250 ns,
+   another wordline of the same block about 350 ns, another block 4 to 6 us (SLC-mode 3D NAND
+   above 200 layers, measured characteristics the paper cites). The simulator adds 290 ns of
+   command setup and 20 ns of waiting to the fast reads. The paper's layout keeps successive
+   pages block-local; its scheduler reorders reads. Here ``flash.StateTiming`` times every page
+   by that state inside the event simulator, with three placements of a layer's experts on a
+   plane: by expert id (co-activated experts rarely share a block), half the run boundaries in
+   the same block, and all co-activated experts of a phase in one block (an upper bound; K2's
+   co-activation statistics are not known). A block switch keeps the die's own tR (3 us for the
+   read-optimised die), not HBFound's 5 us.
+
+   Faster reads leave the bonded datapath (``t_mac = beta_p * tR``, 1.5 us a page) as the limit,
+   so each placement is also run with the datapath sized to the fast read
+   (``beta_p * (t_blk + t_cmd)``). Energy: the periphery's share follows the mean sense time per
+   page (``flash_energy.periphery_pj_per_bit`` with that time as tR), and the wordline ramp is
+   shared by the pages read per block opening (``hold``). The bitline, cell and sense-amplifier
+   parts do not change. HBFound models no energy; both rules are this module's assumptions.
+
+2. **Joint expert count and precision per token** (Lee, Kim, Han, arXiv 2612.31103): each token
+   and MoE layer picks how many experts and which bit width each gets, under an average bit
+   budget B (bits summed over the token's experts, scales not counted). Qwen3-30B-A3B, top-8 at
+   4 bits would cost 32; at B = 10 the runtime used 3.31 experts on average (their Table 1).
+   Routed-expert bytes sensed scale by (B + 0.5 K) / (8 x 4.5), with K2's 0.5 bit of scale per
+   weight. Applied first order (flash time by bytes sensed), as ``llm_nand`` does; the DRAM side
+   of the expert cache is left unchanged. It replaces PR #13's gate-score precision (both choose
+   each expert's precision), so the two are compared, not stacked. Accuracy is the paper's, on
+   Qwen3-30B-A3B; not checked on K2.
+"""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from .explore import configure, simulate
+from .llm_nand import BITPLANE_AGGR, BITPLANE_REAL, END_LABEL, ENDS, per_bit
+from .phone_package import (DRAM_PJ_PER_BIT, LOCALITY_BASE, PHONE_DRAM_GBPS, PHONE_IO_GBPS,
+                            Case, bytes_breakdown, hold_pages, power_floor_s)
+from .phone_target import PRESET
+from .placeholders import UNCALIBRATED
+
+BASES = {"fav": LOCALITY_BASE, "plain": Case("ro3", True, "none", 32)}
+BASE_LABEL = {"fav": "投机解码 + Zipf 路由 + 8 GB 缓存（中间档基准）", "plain": "无投机、均匀路由、无缓存"}
+
+ST = {"read_timing": "state"}
+
+
+def _mac(t_blk_us: float = 0.35, t_cmd_us: float = 0.31, beta_p: float = 0.5) -> float:
+    return beta_p * (t_blk_us + t_cmd_us)
+
+
+# (key, label, config changes)
+READS = [
+    ("fixed", "固定 tR（旧模型）", {}),
+    ("id", "按状态计时，按专家编号摆放", {**ST, "state_layout": "id"}),
+    ("half", "按状态计时，一半共同激活同块", {**ST, "state_layout": "coact_half"}),
+    ("coact", "按状态计时，共同激活全部同块（上限）", {**ST, "state_layout": "coact"}),
+    ("id_dp", "按编号摆放 + 数据通路配快读", {**ST, "state_layout": "id", "t_mac_us": _mac()}),
+    ("half_dp", "一半同块 + 数据通路配快读", {**ST, "state_layout": "coact_half", "t_mac_us": _mac()}),
+    ("coact_dp", "全部同块 + 数据通路配快读", {**ST, "state_layout": "coact", "t_mac_us": _mac()}),
+    ("coact_dp_slow", "全部同块 + 数据通路，快读慢一倍（500 / 700 ns）",
+     {**ST, "state_layout": "coact", "t_wl_us": 0.5, "t_blk_us": 0.7, "t_mac_us": _mac(0.7)}),
+    ("coact_dp_b64", "全部同块 + 数据通路，每块只有 64 页",
+     {**ST, "state_layout": "coact", "pages_per_block": 64, "t_mac_us": _mac()}),
+]
+REDUCED_READS = ("fixed", "id", "coact_dp")
+
+
+@dataclass(frozen=True)
+class Joint:
+    key: str
+    label: str
+    routed_x: float
+    note: str
+
+
+def _joint_x(budget: float, k: float, scale_bits: float = 0.5) -> float:
+    return (budget + scale_bits * k) / (8 * (4 + scale_bits))
+
+
+JOINTS = [
+    Joint("none", "不改", 1.0, ""),
+    Joint("bitplane_real", "门控分数降精度，可达（PR #13，HOBBIT）", BITPLANE_REAL,
+          "30% 专家 2 bit、3% 跳过"),
+    Joint("bitplane_aggr", "门控分数降精度，激进（PR #13，MatMoE）", BITPLANE_AGGR, "平均 2.75 bit"),
+    Joint("joint10", "按 token 选个数和位宽，预算 10 bit", _joint_x(10, 3.31),
+          "论文表 1：平均 3.31 个专家；比 BF16 掉 1.3 到 3.0 个百分点（论文的整体范围）"),
+    Joint("joint8", "按 token 选个数和位宽，预算 8 bit", _joint_x(8, 3.31 * 0.8),
+          "专家个数按预算比例假设为 2.65（占位）"),
+]
+REDUCED_JOINTS = ("none", "joint10")
+
+SOURCES = {
+    "HBFound (Xu, Li, Xie, arXiv 2612.39128, 2026-12-23)": "https://arxiv.org/abs/2612.39128",
+    "VLSI Korea summary of HBFound (latencies, setup 290 ns + 20 ns)": "https://www.vlsi.kr/en/hbfound-hbf-en/",
+    "Lee, Kim, Han, joint expert count and precision (arXiv 2612.31103, 2026-12-18)": "https://arxiv.org/abs/2612.31103",
+}
+NOT_FOUND = [
+    "HBFound 原文 PDF 没读到（抓取服务限流），时延取自摘要和 VLSI Korea 的转述；转述说是论文引用的 200 层以上 SLC 模式实测，没说出自哪颗芯片",
+    "每条字线几个串、每块多少页：没找到 XL-FLASH 的数，占位 4 和 256（另跑 64 页）",
+    "K2 的专家共同激活统计：没有，按编号摆放和全部同块是两端",
+    "按 token 选个数和位宽：只有预算 10 bit 的平均专家数（3.31）；预算 8 bit 的个数是按比例假设的",
+]
+
+
+def _cfg(c: Case, **kw):
+    lev = replace(c.scenario.levers(c.n_dies), io_GBps=PHONE_IO_GBPS)
+    cfg = configure(PRESET, lev, c.scenario.model).with_(dram_GBps=PHONE_DRAM_GBPS, **kw)
+    return cfg, lev
+
+
+def run_read(base_key: str, read_key: str, moe_layers: int | None = 6) -> dict:
+    c = BASES[base_key]
+    kw = dict(next(r[2] for r in READS if r[0] == read_key))
+    cfg, lev = _cfg(c, **kw)
+    r = simulate(cfg, lev, moe_layers)
+    tau = r["tau"] if r["tau"] > 0 else 1.0
+    shared = bytes_breakdown()["shared_GB"] * 1e9 / tau
+    moe = r["moe_bytes_sensed_per_token"]
+    if cfg.read_timing == "state":
+        hold = 1.0 / max(r["open_share"], 1e-9)
+        t_eff = r["mean_sense_us"]
+    else:
+        hold, t_eff = hold_pages(cfg, c.n_dies), cfg.tR_us
+    return {"base": base_key, "read": read_key, "T_sim": r["T_token_s"],
+            "flash_s": r["moe_flash_s"] + r["attn_flash_s"] + r["other_flash_s"],
+            "routed": moe - shared, "shared": shared,
+            "rest": r["flash_bytes_sensed_per_token"] - moe, "dram": r["dram_bytes_per_token"],
+            "planes": cfg.planes, "page": cfg.page_bytes, "tR_us": cfg.tR_us, "hold": hold,
+            "t_eff_us": t_eff, "open_share": r["open_share"], "same_wl_share": r["same_wl_share"],
+            "t_mac_us": cfg.t_mac_us or cfg.beta_p * cfg.tR_us}
+
+
+def evaluate(s: dict, j: Joint) -> dict:
+    sensed0 = s["routed"] + s["shared"] + s["rest"]
+    sensed = s["routed"] * j.routed_x + s["shared"] + s["rest"]
+    T_die = s["T_sim"] - s["flash_s"] + s["flash_s"] * sensed / sensed0
+    row = {"base": s["base"], "read": s["read"], "joint": j.key, "sensed_GB": sensed / 1e9,
+           "dram_GB": s["dram"] / 1e9, "T_die_ms": T_die * 1e3, "t_eff_us": s["t_eff_us"],
+           "hold": s["hold"], "open_share": s["open_share"], "same_wl_share": s["same_wl_share"],
+           "t_mac_us": s["t_mac_us"]}
+    for end, (ak, pw) in ENDS.items():
+        e = per_bit(ak, s["planes"], s["page"], s["t_eff_us"], s["hold"])
+        row[f"pj_{end}"] = e["total"]
+        row[f"periph_{end}"] = e["periphery"]
+        T = max(T_die, power_floor_s(sensed, s["dram"], e["total"], pw))
+        row[f"T_{end}_ms"] = T * 1e3
+        row[f"E_{end}_mJ"] = 8 * (sensed * e["total"] + s["dram"] * DRAM_PJ_PER_BIT) * 1e-9
+    # Sensitivity: the periphery draws as if every page still took the full tR.
+    ak, pw = ENDS["mid"]
+    e = per_bit(ak, s["planes"], s["page"], s["tR_us"], s["hold"])
+    row["T_mid_fixedperiph_ms"] = max(T_die, power_floor_s(sensed, s["dram"], e["total"], pw)) * 1e3
+    return row
+
+
+def run(reduced: bool = False, moe_layers: int | None = 6) -> list[dict]:
+    bases = ("fav",) if reduced else ("fav", "plain")
+    reads = [r[0] for r in READS if not reduced or r[0] in REDUCED_READS]
+    joints = [j for j in JOINTS if not reduced or j.key in REDUCED_JOINTS]
+    rows = []
+    for b in bases:
+        for rk in reads:
+            s = run_read(b, rk, moe_layers)
+            for j in joints:
+                rows.append(evaluate(s, j))
+    return rows
+
+
+def _ms(r: dict) -> str:
+    return " / ".join(f"{r[f'T_{e}_ms']:.0f}" for e in ENDS)
+
+
+def report(rows: list[dict]) -> str:
+    rl = {k: l for k, l, _ in READS}
+    jl = {j.key: j.label for j in JOINTS}
+    L = ["# 按字线和块状态计时，加按 token 选专家个数和位宽（探索性，未校准）", "",
+         "由 `python -m hbf_sim state-read` 生成。基线是手机 32 颗读优化 die（tR 3 µs、每颗 16 个 plane、"
+         "4 KiB 页）、标准 1T K2、P2。token 时间取模拟器的时间（只看 die）和功耗下限（读能耗 ÷ 持续功耗）"
+         "中较大的；乐观 = 阵列低端 + 6 W，中间 = 阵列中间 + 3.5 W，悲观 = 阵列高端 + 2.2 W，"
+         "都带字线优化（和 `llm-nand` 同一套三端）。", "",
+         "## 术语", "",
+         "- 字线（wordline）：一层存储单元共用的栅极线；读一页要把它升到读电压。",
+         "- 块（block）：一起擦除的一组页；读时块里其余字线都要升到导通电压（pass voltage）。",
+         "- 串（string）：沿位线（bitline）竖直串起的一列单元；同一条字线横跨几个串，每个串一页。",
+         "- 状态相关读延迟（state-dependent read latency）：plane 记得上一次读的字线和块，"
+         "读同一字线的另一页约 250 ns，同块另一字线约 350 ns，换块要整个 tR（HBFound）。快读另加 310 ns 命令开销。",
+         "- 开块（block opening）：换到另一块的读，按整个 tR 计；“开块占比”是这种读占全部读的比例。",
+         "- 共同激活（co-activation）：同一 token 同一层一起被选中的专家；把它们摆进同一块，"
+         "读完一个接着读下一个就不用换块。",
+         "- 数据通路（datapath）：键合 CMOS 上每个 plane 的乘加单元；原来按每页 0.5 × tR = 1.5 µs 配，"
+         "读变快后它成了瓶颈，“配快读”指把它按 0.5 × 660 ns = 0.33 µs 一页配。",
+         "- 外围（periphery）：die 上电荷泵、稳压器等，读的时候一直耗电，所以它的能耗随每页平均感测时间变。",
+         "- 比特预算（bit budget）：一个 token 在一层里所有被选专家位宽之和的平均上限；"
+         "原来 top-8 × 4 bit 是 32。", ""]
+    for b in dict.fromkeys(r["base"] for r in rows):
+        br = [r for r in rows if r["base"] == b]
+        L += [f"## {BASE_LABEL[b]}", "",
+              "### 读延迟按状态计时（模型不动）", "",
+              "| 读模型 | 平均感测 µs/页 | 开块占比 | 只看 die ms | 每 bit pJ（中间档） | "
+              "token 时间 ms（乐观 / 中间 / 悲观） | 中间档 token/s | 中间档，外围不跟着省 ms |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for r in br:
+            if r["joint"] != "none":
+                continue
+            L.append(f"| {rl[r['read']]} | {r['t_eff_us']:.2f} | {r['open_share'] * 100:.0f}% | "
+                     f"{r['T_die_ms']:.1f} | {r['pj_mid']:.2f} | {_ms(r)} | {1e3 / r['T_mid_ms']:.1f} | "
+                     f"{r['T_mid_fixedperiph_ms']:.0f} |")
+        L += ["", "### 加按 token 选个数和位宽（和 PR #13 的门控分数降精度对比）", "",
+              "| 读模型 | 专家精度 | 感测 GB/token | 只看 die ms | token 时间 ms（乐观 / 中间 / 悲观） | 中间档 token/s |",
+              "| --- | --- | --- | --- | --- | --- |"]
+        for r in br:
+            if r["read"] not in ("fixed", "coact_dp", "id"):
+                continue
+            L.append(f"| {rl[r['read']]} | {jl[r['joint']]} | {r['sensed_GB']:.2f} | "
+                     f"{r['T_die_ms']:.1f} | {_ms(r)} | {1e3 / r['T_mid_ms']:.1f} |")
+        L.append("")
+    L += ["## 每条的出处和说明", ""]
+    L += [f"- {j.label}：路由专家字节 × {j.routed_x:.3f}。{j.note}" for j in JOINTS if j.key != "none"]
+    L += ["- 换块的读用 die 自己的 tR（3 µs，XL-FLASH 第 3 代），不是 HBFound 的 5 µs；"
+          "同字线和同块的 250 / 350 ns 是 200 层以上普通 SLC 模式的数，用在 XL-FLASH 上没验证，所以另跑了慢一倍的一档。",
+          "- 外围能耗随平均感测时间、字线斜坡按每次开块读的页数分摊，这两条是本模块的假设，HBFound 没算能耗。"
+          "中间档省下的时间几乎全靠外围这一条；最后一列是外围按整个 tR 耗电时的中间档。",
+          "- 读变快后，专家缓存把更多命中留给闪存读（缓存按时间平衡，不看能耗），所以感测字节比固定 tR 时多 6% 到 10%。",
+          "- 按 token 选个数和位宽：精度掉多少是论文在 Qwen3-30B-A3B 上的结果，K2 上没验证；"
+          "它和门控分数降精度都在决定每个专家的位宽，所以只比较不叠加；专家缓存的 DRAM 读没跟着减（保守）。", ""]
+    L += ["## 没找到的", ""] + [f"- {x}" for x in NOT_FOUND]
+    L += ["", "## 出处链接", ""] + [f"- {k}: {v}" for k, v in SOURCES.items()]
+    L += ["", f"状态：{UNCALIBRATED}。", ""]
+    return "\n".join(L)
+
+
+def state_read(out_dir: str | Path, reduced: bool = False, moe_layers: int | None = 6) -> list[dict]:
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rows = run(reduced, moe_layers)
+    with open(out_dir / "state_read.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    (out_dir / "state_read.md").write_text(report(rows))
+    return rows
