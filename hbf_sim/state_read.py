@@ -99,6 +99,7 @@ REDUCED_JOINTS = ("none", "joint10")
 SOURCES = {
     "HBFound (Xu, Li, Xie, arXiv 2612.39128, 2026-12-23)": "https://arxiv.org/abs/2612.39128",
     "VLSI Korea summary of HBFound (latencies, setup 290 ns + 20 ns)": "https://www.vlsi.kr/en/hbfound-hbf-en/",
+    "On-chip charge pump design for 3D NAND, industry perspective (Integration 2023; power shares)": "https://www.sciencedirect.com/science/article/abs/pii/S0167926023001359",
     "Lee, Kim, Han, joint expert count and precision (arXiv 2612.31103, 2026-12-18)": "https://arxiv.org/abs/2612.31103",
 }
 NOT_FOUND = [
@@ -134,28 +135,51 @@ def run_read(base_key: str, read_key: str, moe_layers: int | None = 6) -> dict:
             "rest": r["flash_bytes_sensed_per_token"] - moe, "dram": r["dram_bytes_per_token"],
             "planes": cfg.planes, "page": cfg.page_bytes, "tR_us": cfg.tR_us, "hold": hold,
             "t_eff_us": t_eff, "open_share": r["open_share"], "same_wl_share": r["same_wl_share"],
-            "t_mac_us": cfg.t_mac_us or cfg.beta_p * cfg.tR_us}
+            "t_mac_us": cfg.t_mac_us or cfg.beta_p * cfg.tR_us, "n_dies": c.n_dies}
+
+
+# When the die's periphery (charge pumps, regulators, references, controller) draws. Its
+# current is a fixed draw while the die is active (the datasheet fit in ``flash_energy``), so its
+# energy is that power times the time it stays on. "sense": only while a page is being sensed
+# (lower bound). "flash": while the die's planes are in the flash part of each layer, gaps
+# included, because a fast read needs the wordline and block bias held (the main rule). "die":
+# for the whole die-only time, I/O and main-chip waits included (upper bound).
+PERIPH_RULES = ("sense", "flash", "die")
+PERIPH_LABEL = {"sense": "只在感测时开", "flash": "读闪存期间一直开", "die": "整个只看 die 时间都开"}
+MAIN_RULE = "flash"
+
+
+def periphery_die_w(planes: int, page: int, tR_us: float) -> float:
+    """Periphery power of one die with all planes reading, W."""
+    e = per_bit("mid_wl", planes, page, tR_us, 1.0)
+    return e["periphery"] * 1e-12 * planes * page * 8 / (tR_us * 1e-6)
 
 
 def evaluate(s: dict, j: Joint) -> dict:
     sensed0 = s["routed"] + s["shared"] + s["rest"]
     sensed = s["routed"] * j.routed_x + s["shared"] + s["rest"]
-    T_die = s["T_sim"] - s["flash_s"] + s["flash_s"] * sensed / sensed0
+    flash = s["flash_s"] * sensed / sensed0
+    T_die = s["T_sim"] - s["flash_s"] + flash
+    p_die = periphery_die_w(s["planes"], s["page"], s["tR_us"])
     row = {"base": s["base"], "read": s["read"], "joint": j.key, "sensed_GB": sensed / 1e9,
-           "dram_GB": s["dram"] / 1e9, "T_die_ms": T_die * 1e3, "t_eff_us": s["t_eff_us"],
-           "hold": s["hold"], "open_share": s["open_share"], "same_wl_share": s["same_wl_share"],
-           "t_mac_us": s["t_mac_us"]}
+           "dram_GB": s["dram"] / 1e9, "T_die_ms": T_die * 1e3, "flash_ms": flash * 1e3,
+           "t_eff_us": s["t_eff_us"], "hold": s["hold"], "open_share": s["open_share"],
+           "same_wl_share": s["same_wl_share"], "t_mac_us": s["t_mac_us"],
+           "periph_die_W": p_die}
     for end, (ak, pw) in ENDS.items():
         e = per_bit(ak, s["planes"], s["page"], s["t_eff_us"], s["hold"])
-        row[f"pj_{end}"] = e["total"]
-        row[f"periph_{end}"] = e["periphery"]
-        T = max(T_die, power_floor_s(sensed, s["dram"], e["total"], pw))
-        row[f"T_{end}_ms"] = T * 1e3
-        row[f"E_{end}_mJ"] = 8 * (sensed * e["total"] + s["dram"] * DRAM_PJ_PER_BIT) * 1e-9
-    # Sensitivity: the periphery draws as if every page still took the full tR.
-    ak, pw = ENDS["mid"]
-    e = per_bit(ak, s["planes"], s["page"], s["tR_us"], s["hold"])
-    row["T_mid_fixedperiph_ms"] = max(T_die, power_floor_s(sensed, s["dram"], e["total"], pw)) * 1e3
+        arr = e["total"] - e["periphery"]
+        e_rest = 8 * (sensed * arr + s["dram"] * DRAM_PJ_PER_BIT) * 1e-12
+        per = {"sense": 8 * sensed * e["periphery"] * 1e-12,
+               "flash": s["n_dies"] * p_die * flash,
+               "die": s["n_dies"] * p_die * T_die}
+        for rule in PERIPH_RULES:
+            T = max(T_die, (e_rest + per[rule]) / pw)
+            sfx = "" if rule == MAIN_RULE else f"_{rule}"
+            row[f"T_{end}{sfx}_ms"] = T * 1e3
+        row[f"pj_{end}"] = arr + per[MAIN_RULE] / (8 * sensed) * 1e12
+        row[f"periph_{end}"] = per[MAIN_RULE] / (8 * sensed) * 1e12
+        row[f"E_{end}_mJ"] = (e_rest + per[MAIN_RULE]) * 1e3
     return row
 
 
@@ -195,7 +219,11 @@ def report(rows: list[dict]) -> str:
          "读完一个接着读下一个就不用换块。",
          "- 数据通路（datapath）：键合 CMOS 上每个 plane 的乘加单元；原来按每页 0.5 × tR = 1.5 µs 配，"
          "读变快后它成了瓶颈，“配快读”指把它按 0.5 × 660 ns = 0.33 µs 一页配。",
-         "- 外围（periphery）：die 上电荷泵、稳压器等，读的时候一直耗电，所以它的能耗随每页平均感测时间变。",
+         "- 外围（periphery）：die 上电荷泵、稳压器、参考电压、控制器等。它们按固定电流耗电，"
+         "所以能耗等于功率乘开着的时间（每颗 die 全部 plane 在读时约 0.18 W）。",
+         "- 外围耗电规则：主结果按“读闪存期间一直开”算（快读要保持字线和块的偏置电压，读的间隙也开着；"
+         "层与层之间要换块，可以关）。下界“只在感测时开”，上界“整个只看 die 时间都开”（包括等 IO 和主芯片）。"
+         "固定 tR 的旧模型也按同一规则算，所以它的中间档是 94 ms，不是 `llm-nand` 里的 91 ms。",
          "- 比特预算（bit budget）：一个 token 在一层里所有被选专家位宽之和的平均上限；"
          "原来 top-8 × 4 bit 是 32。", ""]
     for b in dict.fromkeys(r["base"] for r in rows):
@@ -203,29 +231,33 @@ def report(rows: list[dict]) -> str:
         L += [f"## {BASE_LABEL[b]}", "",
               "### 读延迟按状态计时（模型不动）", "",
               "| 读模型 | 平均感测 µs/页 | 开块占比 | 只看 die ms | 每 bit pJ（中间档） | "
-              "token 时间 ms（乐观 / 中间 / 悲观） | 中间档 token/s | 中间档，外围不跟着省 ms |",
+              "token 时间 ms（乐观 / 中间 / 悲观） | 中间档 token/s | 中间档范围 ms（下界 – 上界） |",
               "| --- | --- | --- | --- | --- | --- | --- | --- |"]
         for r in br:
             if r["joint"] != "none":
                 continue
             L.append(f"| {rl[r['read']]} | {r['t_eff_us']:.2f} | {r['open_share'] * 100:.0f}% | "
                      f"{r['T_die_ms']:.1f} | {r['pj_mid']:.2f} | {_ms(r)} | {1e3 / r['T_mid_ms']:.1f} | "
-                     f"{r['T_mid_fixedperiph_ms']:.0f} |")
+                     f"{r['T_mid_sense_ms']:.0f} – {r['T_mid_die_ms']:.0f} |")
         L += ["", "### 加按 token 选个数和位宽（和 PR #13 的门控分数降精度对比）", "",
-              "| 读模型 | 专家精度 | 感测 GB/token | 只看 die ms | token 时间 ms（乐观 / 中间 / 悲观） | 中间档 token/s |",
-              "| --- | --- | --- | --- | --- | --- |"]
+              "| 读模型 | 专家精度 | 感测 GB/token | 只看 die ms | token 时间 ms（乐观 / 中间 / 悲观） | 中间档 token/s | "
+              "中间档范围 ms |",
+              "| --- | --- | --- | --- | --- | --- | --- |"]
         for r in br:
             if r["read"] not in ("fixed", "coact_dp", "id"):
                 continue
             L.append(f"| {rl[r['read']]} | {jl[r['joint']]} | {r['sensed_GB']:.2f} | "
-                     f"{r['T_die_ms']:.1f} | {_ms(r)} | {1e3 / r['T_mid_ms']:.1f} |")
+                     f"{r['T_die_ms']:.1f} | {_ms(r)} | {1e3 / r['T_mid_ms']:.1f} | "
+                     f"{r['T_mid_sense_ms']:.0f} – {r['T_mid_die_ms']:.0f} |")
         L.append("")
     L += ["## 每条的出处和说明", ""]
     L += [f"- {j.label}：路由专家字节 × {j.routed_x:.3f}。{j.note}" for j in JOINTS if j.key != "none"]
     L += ["- 换块的读用 die 自己的 tR（3 µs，XL-FLASH 第 3 代），不是 HBFound 的 5 µs；"
           "同字线和同块的 250 / 350 ns 是 200 层以上普通 SLC 模式的数，用在 XL-FLASH 上没验证，所以另跑了慢一倍的一档。",
-          "- 外围能耗随平均感测时间、字线斜坡按每次开块读的页数分摊，这两条是本模块的假设，HBFound 没算能耗。"
-          "中间档省下的时间几乎全靠外围这一条；最后一列是外围按整个 tR 耗电时的中间档。",
+          "- 外围能耗按开着的时间算、字线斜坡按每次开块读的页数分摊，这两条是本模块的假设，HBFound 没算能耗。"
+          "外围按时间耗电的依据：数据手册给的是读忙时的电流（mA）；业界综述说电荷泵约占 NAND 总功耗 40%，"
+          "控制器 22%，感测稳压 13%，参考电压 9%，都是偏置型电路。没找到按“只在感测时”和“整个读期间”拆分的数，"
+          "三种规则是按电路原理定的上下界。",
           "- 读变快后，专家缓存把更多命中留给闪存读（缓存按时间平衡，不看能耗），所以感测字节比固定 tR 时多 6% 到 10%。",
           "- 按 token 选个数和位宽：精度掉多少是论文在 Qwen3-30B-A3B 上的结果，K2 上没验证；"
           "它和门控分数降精度都在决定每个专家的位宽，所以只比较不叠加；专家缓存的 DRAM 读没跟着减（保守）。", ""]
