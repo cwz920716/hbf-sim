@@ -550,7 +550,8 @@ model assumption, and the device needs two to four times the flash the baseline 
 - **Synthetic routing.** Uniform and Zipf-like popularity. Measured K2 routing was not available.
 - **One code family.** Hard-decision BCH-class decoding. LDPC and soft decoding are left for
   version two.
-- **Decode at batch 1 only.** No prefill, batching or scheduling.
+- **Decode at batch 1 only.** No batching or scheduling. Prefill and time to first token were
+  added later as an exploratory module (`docs/prefill.md`, `python -m hbf_sim prefill`).
 - **No energy, area or cost.** Event counts per token are reported but not turned into joules.
   On the phone a token has:
   - 826k pages sensed;

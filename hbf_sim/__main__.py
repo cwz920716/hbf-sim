@@ -1,4 +1,4 @@
-"""Command line: ``python -m hbf_sim run | sweep | criteria | plot | numerics``.
+"""Command line: ``python -m hbf_sim run | sweep | criteria | plot | numerics`` and the exploratory subcommands.
 
 Every result is ``uncalibrated``: the device figures are placeholders or assumptions
 (plan sections 3 and 7).
@@ -149,6 +149,17 @@ def cmd_state_read(a) -> int:
     return 0
 
 
+def cmd_prefill(a) -> int:
+    from .prefill import prefill
+    rows = prefill(a.out, reduced=a.reduced, moe_layers=a.moe_layers, workers=a.workers,
+                   cache=a.cache)
+    base = [r for r in rows if r["lever"] == "基准"]
+    for r in sorted(base, key=lambda r: (r["prompt"], r["chunk"])):
+        print(f"  prompt {r['prompt']:5d} chunk {r['chunk']:5d}: TTFT serial {r['T_serial_s']:.3g} s, "
+              f"overlap {r['T_overlap_s']:.3g} s, with power (mid) {r['T_mid_s']:.3g} s")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="hbf_sim", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -237,6 +248,16 @@ def main(argv=None) -> int:
     q.add_argument("--out", default="results")
     q.add_argument("--reduced", action="store_true", help="few rows, favourable baseline, for CI")
     q.set_defaults(fn=cmd_state_read)
+    q = sub.add_parser("prefill", help="exploratory: prefill and time to first token (TTFT) on "
+                                       "the phone tier, by prompt length and chunk")
+    q.add_argument("--out", default="results")
+    q.add_argument("--reduced", action="store_true", help="one short prompt, for CI")
+    q.add_argument("--moe-layers", type=int, default=2,
+                   help="simulate this many MoE layers per chunk and scale")
+    q.add_argument("--workers", type=int, default=None)
+    q.add_argument("--cache", default=None,
+                   help="pickle of finished flash jobs to reuse and extend (not for the repository)")
+    q.set_defaults(fn=cmd_prefill)
 
     p = sub.add_parser("plot", help="draw the plots from the CSVs")
     p.add_argument("results", nargs="?", default="results")
