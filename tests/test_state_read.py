@@ -56,13 +56,18 @@ def _s(t_eff: float, hold: float) -> dict:
     return {"base": "t", "read": "r", "T_sim": 0.03, "flash_s": 0.02, "routed": 10e9,
             "shared": 0.5e9, "rest": 1.5e9, "dram": 1.5e9, "planes": 16, "page": 4096,
             "tR_us": 3.0, "hold": hold, "t_eff_us": t_eff, "open_share": 1 / hold,
-            "same_wl_share": 0.0, "t_mac_us": 1.5}
+            "same_wl_share": 0.0, "t_mac_us": 1.5, "n_dies": 32}
 
 
 def test_shorter_sense_cuts_energy_and_joint_cuts_bytes():
     j0 = JOINTS[0]
     a, b = evaluate(_s(3.0, 6), j0), evaluate(_s(0.7, 40), j0)
     assert b["pj_mid"] < a["pj_mid"]
-    assert b["T_mid_fixedperiph_ms"] >= b["T_mid_ms"]
+    assert b["T_mid_die_ms"] >= b["T_mid_ms"] >= b["T_mid_sense_ms"]
     c = evaluate(_s(3.0, 6), next(j for j in JOINTS if j.key == "joint10"))
     assert c["sensed_GB"] < a["sensed_GB"] and c["T_mid_ms"] < a["T_mid_ms"]
+
+
+def test_periphery_rules_bracket_and_power():
+    from hbf_sim.state_read import periphery_die_w
+    assert 0.15 < periphery_die_w(16, 4096, 3.0) < 0.21
