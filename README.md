@@ -49,6 +49,7 @@ Python 3.11 or later, NumPy; pytest for the tests and matplotlib for the plots.
     python -m hbf_sim ecc-phone --out results  # exploratory: phone K2 across RBER, ECC variant, decode latency, code strength
     python -m hbf_sim periphery-bitline results  # exploratory: periphery supply and bitline levers (needs phone_package.csv)
     python -m hbf_sim state-read --out results  # exploratory: read time by wordline/block state (HBFound), per-token expert count and bit width
+    python -m hbf_sim prefill --out results     # exploratory: prefill and time to first token (TTFT) on the phone tier
 
 `sweep --reduced` runs the small version of each sweep that CI runs.
 
