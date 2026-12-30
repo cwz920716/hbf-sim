@@ -71,3 +71,15 @@ def test_shorter_sense_cuts_energy_and_joint_cuts_bytes():
 def test_periphery_rules_bracket_and_power():
     from hbf_sim.state_read import periphery_die_w
     assert 0.15 < periphery_die_w(16, 4096, 3.0) < 0.21
+
+
+def test_energy_levers_only_cut_energy():
+    from hbf_sim.state_read import LEVERS
+    j = next(x for x in JOINTS if x.key == "joint10")
+    base = evaluate(_s(0.7, 40), j)
+    for lv in LEVERS[1:]:
+        r = evaluate(_s(0.7, 40), j, lv)
+        assert r["lever"] == lv.key
+        assert r["T_die_ms"] == base["T_die_ms"]
+        assert r["E_mid_mJ"] < base["E_mid_mJ"]
+        assert r["T_mid_die_ms"] >= r["T_mid_ms"] >= r["T_mid_sense_ms"]
