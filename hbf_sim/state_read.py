@@ -42,6 +42,7 @@ from .explore import configure, simulate
 from .llm_nand import BITPLANE_AGGR, BITPLANE_REAL, END_LABEL, ENDS, per_bit
 from .phone_package import (DRAM_PJ_PER_BIT, LOCALITY_BASE, PHONE_DRAM_GBPS, PHONE_IO_GBPS,
                             Case, bytes_breakdown, hold_pages, power_floor_s)
+from .periphery_bitline import ALL_BITLINE, BITLINE, PERIPHERY
 from .phone_target import PRESET
 from .placeholders import UNCALIBRATED
 
@@ -138,6 +139,33 @@ def run_read(base_key: str, read_key: str, moe_layers: int | None = 6) -> dict:
             "t_mac_us": cfg.t_mac_us or cfg.beta_p * cfg.tR_us, "n_dies": c.n_dies}
 
 
+@dataclass(frozen=True)
+class Lever:
+    """A change that cuts read energy: array parameters lowered (``llm_nand.per_bit``) and a
+    factor on the periphery energy. Values and sources are those of ``periphery_bitline``."""
+    key: str
+    label: str
+    array: dict
+    periph_x: float = 1.0
+
+
+_BL = {lab: kw for lab, _, kw, _ in BITLINE}
+_PER = {lab: f for lab, f, _ in PERIPHERY}
+_PRE, _SWING = "预充取自 1.2 V（VDDQ precharge）", "位线摆幅 0.3 V"
+_P12, _PADV = "外围逻辑和偏置改由 1.2 V（VCCQ）供电", "先进工艺键合 CMOS：0.8 V，电流减半"
+LEVERS = [
+    Lever("none", "不改", {}),
+    Lever("pre12", "位线预充取自 1.2 V（1.8 V 降到 1.2 V）", _BL[_PRE]),
+    Lever("swing03", "位线摆幅 0.3 V（0.7 V 降到 0.3 V）", _BL[_SWING]),
+    Lever("bl_all", "位线手段全用（预充 1.2 V、摆幅 0.3 V、分段、少挂串、感测放大器省电）", ALL_BITLINE),
+    Lever("per12", "外围改由 1.2 V 供电", {}, _PER[_P12]),
+    Lever("per_adv", "外围用先进工艺键合 CMOS（0.8 V、电流减半）", {}, _PER[_PADV]),
+    Lever("pre12_per12", "位线预充 1.2 V + 外围 1.2 V", _BL[_PRE], _PER[_P12]),
+    Lever("swing03_per12", "位线摆幅 0.3 V + 外围 1.2 V", _BL[_SWING], _PER[_P12]),
+]
+LEVER_READ, LEVER_JOINT = "coact_dp", "joint10"  # the main configuration
+
+
 # When the die's periphery (charge pumps, regulators, references, controller) draws. Its
 # current is a fixed draw while the die is active (the datasheet fit in ``flash_energy``), so its
 # energy is that power times the time it stays on. "sense": only while a page is being sensed
@@ -155,22 +183,22 @@ def periphery_die_w(planes: int, page: int, tR_us: float) -> float:
     return e["periphery"] * 1e-12 * planes * page * 8 / (tR_us * 1e-6)
 
 
-def evaluate(s: dict, j: Joint) -> dict:
+def evaluate(s: dict, j: Joint, lv: Lever = LEVERS[0]) -> dict:
     sensed0 = s["routed"] + s["shared"] + s["rest"]
     sensed = s["routed"] * j.routed_x + s["shared"] + s["rest"]
     flash = s["flash_s"] * sensed / sensed0
     T_die = s["T_sim"] - s["flash_s"] + flash
-    p_die = periphery_die_w(s["planes"], s["page"], s["tR_us"])
-    row = {"base": s["base"], "read": s["read"], "joint": j.key, "sensed_GB": sensed / 1e9,
+    p_die = periphery_die_w(s["planes"], s["page"], s["tR_us"]) * lv.periph_x
+    row = {"base": s["base"], "read": s["read"], "joint": j.key, "lever": lv.key, "sensed_GB": sensed / 1e9,
            "dram_GB": s["dram"] / 1e9, "T_die_ms": T_die * 1e3, "flash_ms": flash * 1e3,
            "t_eff_us": s["t_eff_us"], "hold": s["hold"], "open_share": s["open_share"],
            "same_wl_share": s["same_wl_share"], "t_mac_us": s["t_mac_us"],
            "periph_die_W": p_die}
     for end, (ak, pw) in ENDS.items():
-        e = per_bit(ak, s["planes"], s["page"], s["t_eff_us"], s["hold"])
+        e = per_bit(ak, s["planes"], s["page"], s["t_eff_us"], s["hold"], lv.array)
         arr = e["total"] - e["periphery"]
         e_rest = 8 * (sensed * arr + s["dram"] * DRAM_PJ_PER_BIT) * 1e-12
-        per = {"sense": 8 * sensed * e["periphery"] * 1e-12,
+        per = {"sense": 8 * sensed * e["periphery"] * lv.periph_x * 1e-12,
                "flash": s["n_dies"] * p_die * flash,
                "die": s["n_dies"] * p_die * T_die}
         for rule in PERIPH_RULES:
@@ -193,6 +221,8 @@ def run(reduced: bool = False, moe_layers: int | None = 6) -> list[dict]:
             s = run_read(b, rk, moe_layers)
             for j in joints:
                 rows.append(evaluate(s, j))
+                if rk == LEVER_READ and j.key == LEVER_JOINT:
+                    rows += [evaluate(s, j, lv) for lv in LEVERS[1:]]
     return rows
 
 
@@ -224,10 +254,13 @@ def report(rows: list[dict]) -> str:
          "- 外围耗电规则：主结果按“读闪存期间一直开”算（快读要保持字线和块的偏置电压，读的间隙也开着；"
          "层与层之间要换块，可以关）。下界“只在感测时开”，上界“整个只看 die 时间都开”（包括等 IO 和主芯片）。"
          "固定 tR 的旧模型也按同一规则算，所以它的中间档是 94 ms，不是 `llm-nand` 里的 91 ms。",
+         "- 位线预充（bitline precharge）：感测前把位线充到一个电压；位线摆幅（bitline swing）：感测时位线电压的变化幅度。"
+         "位线电容大，这两项决定位线能耗。",
          "- 比特预算（bit budget）：一个 token 在一层里所有被选专家位宽之和的平均上限；"
          "原来 top-8 × 4 bit 是 32。", ""]
     for b in dict.fromkeys(r["base"] for r in rows):
-        br = [r for r in rows if r["base"] == b]
+        br = [r for r in rows if r["base"] == b and r["lever"] == "none"]
+        lr = [r for r in rows if r["base"] == b and r["read"] == LEVER_READ and r["joint"] == LEVER_JOINT]
         L += [f"## {BASE_LABEL[b]}", "",
               "### 读延迟按状态计时（模型不动）", "",
               "| 读模型 | 平均感测 µs/页 | 开块占比 | 只看 die ms | 每 bit pJ（中间档） | "
@@ -249,6 +282,15 @@ def report(rows: list[dict]) -> str:
             L.append(f"| {rl[r['read']]} | {jl[r['joint']]} | {r['sensed_GB']:.2f} | "
                      f"{r['T_die_ms']:.1f} | {_ms(r)} | {1e3 / r['T_mid_ms']:.1f} | "
                      f"{r['T_mid_sense_ms']:.0f} – {r['T_mid_die_ms']:.0f} |")
+        if len(lr) > 1:
+            lab = {lv.key: lv.label for lv in LEVERS}
+            L += ["", "### 省读能耗的手段（主配置：全部同块 + 数据通路配快读 + 预算 10 bit）", "",
+                  "中间档卡在功耗（只看 die 远小于 token 时间），所以要到 20 ms 得降每 token 的读能耗：3.5 W 下是 70 mJ。",
+                  "", "| 手段 | 每 bit pJ（中间档） | 每 token mJ（中间档） | token 时间 ms（乐观 / 中间 / 悲观） | "
+                  "中间档范围 ms（下界 – 上界） |", "| --- | --- | --- | --- | --- |"]
+            for r in lr:
+                L.append(f"| {lab[r['lever']]} | {r['pj_mid']:.2f} | {r['E_mid_mJ']:.0f} | {_ms(r)} | "
+                         f"{r['T_mid_sense_ms']:.0f} – {r['T_mid_die_ms']:.0f} |")
         L.append("")
     L += ["## 每条的出处和说明", ""]
     L += [f"- {j.label}：路由专家字节 × {j.routed_x:.3f}。{j.note}" for j in JOINTS if j.key != "none"]
@@ -258,6 +300,9 @@ def report(rows: list[dict]) -> str:
           "外围按时间耗电的依据：数据手册给的是读忙时的电流（mA）；业界综述说电荷泵约占 NAND 总功耗 40%，"
           "控制器 22%，感测稳压 13%，参考电压 9%，都是偏置型电路。没找到按“只在感测时”和“整个读期间”拆分的数，"
           "三种规则是按电路原理定的上下界。",
+          "- 省读能耗的手段：数和出处同 `periphery-bitline`（`results/periphery_bitline.md`）。位线预充 1.2 V 和"
+          "摆幅 0.5 V 有论文实测，摆幅 0.3 V 来自专利，外围 1.2 V 和先进工艺是占位；都按中间档的阵列参数往下改，"
+          "外围按系数缩小。",
           "- 读变快后，专家缓存把更多命中留给闪存读（缓存按时间平衡，不看能耗），所以感测字节比固定 tR 时多 6% 到 10%。",
           "- 按 token 选个数和位宽：精度掉多少是论文在 Qwen3-30B-A3B 上的结果，K2 上没验证；"
           "它和门控分数降精度都在决定每个专家的位宽，所以只比较不叠加；专家缓存的 DRAM 读没跟着减（保守）。", ""]
