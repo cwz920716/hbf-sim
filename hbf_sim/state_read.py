@@ -100,6 +100,9 @@ REDUCED_JOINTS = ("none", "joint10")
 SOURCES = {
     "HBFound (Xu, Li, Xie, arXiv 2612.39128, 2026-12-23)": "https://arxiv.org/abs/2612.39128",
     "VLSI Korea summary of HBFound (latencies, setup 290 ns + 20 ns)": "https://www.vlsi.kr/en/hbfound-hbf-en/",
+    "Makino & Tanzawa, 30% power reduction by 1.2 V I/O supply to BL path (PrimeAsia 2022)": "https://shizuoka.repo.nii.ac.jp/record/14281/files/221114001.pdf",
+    "Danesh & Heydari, analysis of charge-pump multi-stage DC-DC converters": "https://par.nsf.gov/servlets/purl/10295589",
+    "Kioxia UFS 4.0/4.1 product page (VCC, VCCQ)": "https://www.kioxia.com/en-jp/business/memory/mlc-nand/ufs4.html",
     "Tanzawa & Makino, low-power BL path from 1.2 V VDDQ (JLPEA 2024)": "https://www.mdpi.com/2079-9268/14/1/12",
     "Tanzawa, NAND flash design for 30% power reduction (FMS 2024)": "https://files.futurememorystorage.com/proceedings/2024/20240807_SUST-202-1_Tanzawa.pdf",
     "On-chip charge pump design for 3D NAND, industry perspective (Integration 2023; power shares)": "https://www.sciencedirect.com/science/article/abs/pii/S0167926023001359",
@@ -155,7 +158,13 @@ class Lever:
 
 
 _PER = {lab: f for lab, f, _ in PERIPHERY}
-_P12, _PADV = "外围逻辑和偏置改由 1.2 V（VCCQ）供电", "先进工艺键合 CMOS：0.8 V，电流减半"
+_P25, _P12, _PADV = ("同样电流，手机 NAND 的 2.5 V 供电", "外围逻辑和偏置改由 1.2 V（VCCQ）供电",
+                     "先进工艺键合 CMOS：0.8 V，电流减半")
+# Periphery supply. The datasheet fit is at VCC 3.3 V; phone NAND runs VCC 2.4-2.7 V (Kioxia UFS 4.1),
+# so x2.55/3.3 with the same current (an assumption). Moving the whole periphery to 1.2 V has no
+# source: Makino & Tanzawa (2022) keep VDD at 3 V because it feeds the charge pumps and 3 V logic,
+# and an N-stage Dickson pump draws (N+1) x Iout from VDD (Danesh & Heydari), so for a given output
+# its input power does not fall with VDD. Kept only as a reference.
 # Tanzawa & Makino (JLPEA 2024; FMS 2024): bitline charged to about 0.5 V from VDDQ 1.2 V instead
 # of a 3 V supply; bitline path -55% (SPICE) to -59% (180 nm test chip, estimated); an N-well
 # switch of about 100 ns before sensing (+2% on a 5 us bitline access); area about 0.1%. Sense
@@ -173,14 +182,20 @@ LEVERS = [
     Lever("swing03", "位线摆幅 0.3 V（只作对照）", {"v_bl": 0.3}, source="无出处"),
     Lever("bl_all", "位线手段全用（预充 1.2 V、摆幅 0.3 V、分段、少挂串、感测放大器省电）", ALL_BITLINE,
           switch_ns=PRE_SWITCH_NS, source="大半占位"),
-    Lever("per12", "外围改由 1.2 V 供电", {}, _PER[_P12], source="占位"),
+    Lever("per25", "外围用手机 NAND 的 2.5 V 供电（电流不变）", {}, _PER[_P25],
+          source="供电有出处（Kioxia UFS 4.1），电流不变是假设"),
+    Lever("per12", "外围全改 1.2 V 供电（只作对照）", {}, _PER[_P12], source="无出处"),
     Lever("per_adv", "外围用先进工艺键合 CMOS（0.8 V、电流减半）", {}, _PER[_PADV], source="占位"),
-    Lever("pre12_per12", "位线预充 1.2 V（位线 0.7 V）+ 外围 1.2 V", _PRE, _PER[_P12], PRE_SWITCH_NS,
-          "预充有出处，外围占位"),
-    Lever("pre12_bl05_per12", "位线预充 1.2 V（位线 0.5 V）+ 外围 1.2 V", _PRE05, _PER[_P12], PRE_SWITCH_NS,
-          "预充有出处，外围占位"),
-    Lever("swing05_per12", "位线摆幅 0.5 V + 外围 1.2 V", {"v_bl": 0.5}, _PER[_P12],
-          source="摆幅有出处，外围占位"),
+    Lever("pre12_per25", "位线预充 1.2 V（位线 0.7 V）+ 外围 2.5 V", _PRE, _PER[_P25], PRE_SWITCH_NS,
+          "预充有出处，外围电流不变是假设"),
+    Lever("pre12_bl05_per25", "位线预充 1.2 V（位线 0.5 V）+ 外围 2.5 V", _PRE05, _PER[_P25], PRE_SWITCH_NS,
+          "预充有出处，外围电流不变是假设"),
+    Lever("pre12_per12", "位线预充 1.2 V（位线 0.7 V）+ 外围 1.2 V（只作对照）", _PRE, _PER[_P12],
+          PRE_SWITCH_NS, "外围无出处"),
+    Lever("pre12_bl05_per12", "位线预充 1.2 V（位线 0.5 V）+ 外围 1.2 V（只作对照）", _PRE05, _PER[_P12],
+          PRE_SWITCH_NS, "外围无出处"),
+    Lever("swing05_per25", "位线摆幅 0.5 V + 外围 2.5 V", {"v_bl": 0.5}, _PER[_P25],
+          source="摆幅有出处，外围电流不变是假设"),
 ]
 LEVER_READ, LEVER_JOINT = "coact_dp", "joint10"  # the main configuration
 
@@ -334,7 +349,11 @@ def report(rows: list[dict]) -> str:
           "不是真 NAND。本模块按每页多 100 ns 算，闪存部分按感测时间等比拉长（数据通路是瓶颈时偏保守）。",
           "- 位线摆幅（这里指位线预充电平）：常规约 0.5 V 有出处（同上）；0.3 V 原来引的专利没能再核对，也没找到实测，"
           "只作对照。降低位线电压会减小单元电流、可能要更长感测时间或损失裕量，没找到定量的数，本模块没算这项代价。",
-          "- 外围 1.2 V 和先进工艺键合 CMOS 是占位，数沿用 `periphery-bitline`；都按中间档的阵列参数往下改，外围按系数缩小。",
+          "- 外围供电：模型的外围电流是 3.3 V 数据手册拟合的；手机 NAND 的核心电源 VCC 是 2.4 到 2.7 V（Kioxia UFS 4.1 规格），"
+          "按电流不变取 × 2.55 / 3.3。外围全改 1.2 V 没找到出处：Makino 与 Tanzawa（2022）特意把 VDD 留在 3 V，因为它给电荷泵"
+          "（charge pump，把低电压升成读字线要的高电压）和 3 V 逻辑供电；N 级 Dickson 电荷泵从电源取 (N+1) 倍输出电流"
+          "（Danesh 与 Heydari），输出电压一定时输入功率不随电源电压降，电源越低还要更多级、损耗更大。所以 1.2 V 只作对照。",
+          "- 先进工艺键合 CMOS 是占位，数沿用 `periphery-bitline`。",
           "- 读变快后，专家缓存把更多命中留给闪存读（缓存按时间平衡，不看能耗），所以感测字节比固定 tR 时多 6% 到 10%。",
           "- 按 token 选个数和位宽：精度掉多少是论文在 Qwen3-30B-A3B 上的结果，K2 上没验证；"
           "它和门控分数降精度都在决定每个专家的位宽，所以只比较不叠加；专家缓存的 DRAM 读没跟着减（保守）。", ""]
