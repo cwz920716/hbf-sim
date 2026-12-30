@@ -107,11 +107,17 @@ SOURCES = {
     "Tanzawa & Makino, low-power BL path from 1.2 V VDDQ (JLPEA 2024)": "https://www.mdpi.com/2079-9268/14/1/12",
     "Tanzawa, NAND flash design for 30% power reduction (FMS 2024)": "https://files.futurememorystorage.com/proceedings/2024/20240807_SUST-202-1_Tanzawa.pdf",
     "On-chip charge pump design for 3D NAND, industry perspective (Integration 2023; power shares)": "https://www.sciencedirect.com/science/article/abs/pii/S0167926023001359",
+    "Micron, sensing for all bit line architecture (US8169830; BL clamped at 0.5 V below 400 nA)": "https://uspto.report/patent/grant/8,169,830",
+    "Adaptive bitline voltage countermeasure for neighbor wordline interference in 3D NAND (Sensors 2023; Vbl 0.5 V in read)": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10051062/",
+    "SanDisk, dynamic bit line voltage and sensing time enhanced read (US10741257)": "https://patents.google.com/patent/US10741257",
+    "FlashPower (Mohan et al., TCAD 2013; V_BL 0.7 V)": "https://cseweb.ucsd.edu/~swanson/papers/TransOnCAD2013.pdf",
+    "Kim et al., embedded NAND flash CIM in logic process (JSSC 2021; BL 0.8 V, not real NAND)": "https://people.ece.umn.edu/groups/VLSIresearch/papers/2021/JSSC21_NAND.pdf",
     "Lee, Kim, Han, joint expert count and precision (arXiv 2612.31103, 2026-12-18)": "https://arxiv.org/abs/2612.31103",
 }
 NOT_FOUND = [
     "HBFound 原文 PDF 没读到（抓取服务限流），时延取自摘要和 VLSI Korea 的转述；转述说是论文引用的 200 层以上 SLC 模式实测，没说出自哪颗芯片",
     "每条字线几个串、每块多少页：没找到 XL-FLASH 的数，占位 4 和 256（另跑 64 页）",
+    "位线 0.5 V 对感测裕量和误码率（RBER）的定量代价：没找到；商用 3D NAND 数据手册不给读时位线电平",
     "K2 的专家共同激活统计：没有，按编号摆放和全部同块是两端",
     "按 token 选个数和位宽：只有预算 10 bit 的平均专家数（3.31）；预算 8 bit 的个数是按比例假设的",
 ]
@@ -183,10 +189,11 @@ _PRE05 = {"v_dd": 1.2, "v_bl": 0.5}
 LEVERS = [
     Lever("none", "不改", {}, source="—"),
     Lever("pre12", "位线预充取自 1.2 V，位线 0.7 V（模型原值），每次读多 100 ns 切换", _PRE,
-          switch_ns=PRE_SWITCH_NS, source="有出处（Tanzawa 2024）"),
+          switch_ns=PRE_SWITCH_NS, source="预充有出处；0.7 V 位线没有 3D NAND 出处"),
     Lever("pre12_bl05", "位线预充取自 1.2 V，位线 0.5 V（论文的电平），每次读多 100 ns 切换", _PRE05,
-          switch_ns=PRE_SWITCH_NS, source="有出处（Tanzawa 2024）"),
-    Lever("swing05", "位线摆幅 0.5 V（0.7 V 降到 0.5 V）", {"v_bl": 0.5}, source="有出处（常规电平）"),
+          switch_ns=PRE_SWITCH_NS, source="有出处（Tanzawa 2024；0.5 V 是常规读电平）"),
+    Lever("swing05", "位线电平 0.5 V（常规读电平；模型中间档原值 0.7 V）", {"v_bl": 0.5},
+          source="有出处（四处一致：常规读电平）"),
     Lever("swing03", "位线摆幅 0.3 V（只作对照）", {"v_bl": 0.3}, source="无出处"),
     Lever("bl_all", "位线手段全用（预充 1.2 V、摆幅 0.3 V、分段、少挂串、感测放大器省电）", ALL_BITLINE,
           switch_ns=PRE_SWITCH_NS, source="大半占位"),
@@ -359,8 +366,15 @@ def report(rows: list[dict]) -> str:
           "感测前要切一次电源，约 100 ns（按 5 µs 的位线访问时间约多 2%），面积约多 0.1%。感测裕量（sense margin）"
           "靠把感测节点升到 2 V 保住，没给数字，也没给误码率；测试芯片的位线和存储单元是电阻、电容和普通晶体管搭的，"
           "不是真 NAND。本模块按每页多 100 ns 算，闪存部分按感测时间等比拉长（数据通路是瓶颈时偏保守）。",
-          "- 位线摆幅（这里指位线预充电平）：常规约 0.5 V 有出处（同上）；0.3 V 原来引的专利没能再核对，也没找到实测，"
-          "只作对照。降低位线电压会减小单元电流、可能要更长感测时间或损失裕量，没找到定量的数，本模块没算这项代价。",
+          "- 位线电平（读时位线被钳住的电压）：0.5 V 是常规读电平，不是降出来的。四处出处一致：Tanzawa 与 Makino（2024）"
+          "“常规做法是从 3 V 的 VDD 给位线约 0.5 V”；Makino 与 Tanzawa（2022）表 I 位线 0.5 V / 0.4 V、单元电流 100 nA；"
+          "Micron 全位线感测专利 US8169830 对 400 nA 以下的单元把位线钳在 0.5 V；3D NAND 邻近字线干扰的 TCAD 研究"
+          "（Sensors 2023）读时位线 0.5 V。Tanzawa 给的上下限：太低单元电流进线性区（电流变小、位线访问变慢），"
+          "太高易热载流子注入改变阈值电压。模型中间档的 0.7 V 来自 FlashPower（2013，平面 NAND 时代的功耗模型），"
+          "Kim 等（JSSC 2021）的 0.8 V 是逻辑工艺搭的仿 3D NAND 测试芯片，都不是商用 3D NAND 的读电平。"
+          "代价方面只找到方向：SanDisk 专利 US10741257 在低温单元电流不够时把位线每次升 50 mV（最多 300 mV）"
+          "并把感测时间加长作数据恢复，说明位线低会让弱单元电流不够；但 0.5 V 本身是默认电平，没找到它对感测裕量"
+          "或误码率（RBER）的定量代价。0.3 V 没有出处，只作对照。",
           "- 外围供电：模型的外围电流是 3.3 V 数据手册拟合的；手机 NAND 的核心电源 VCC 是 2.4 到 2.7 V（Kioxia UFS 4.1 规格），"
           "外围分解按 Haque 与 Mossa（Integration 2023，一款工业 NAND，不分读写）：电荷泵约 40%、控制器 22%、感测稳压器 13%、"
           "ADC 和参考电压 9%，其余约 16%。电荷泵输入功率不随 VCC 降，其余按电流不变随 VCC 降，所以 2.5 V 是 "
