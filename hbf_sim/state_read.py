@@ -42,7 +42,7 @@ from .explore import configure, simulate
 from .llm_nand import BITPLANE_AGGR, BITPLANE_REAL, END_LABEL, ENDS, per_bit
 from .phone_package import (DRAM_PJ_PER_BIT, LOCALITY_BASE, PHONE_DRAM_GBPS, PHONE_IO_GBPS,
                             Case, bytes_breakdown, hold_pages, power_floor_s)
-from .periphery_bitline import ALL_BITLINE, BITLINE, PERIPHERY
+from .periphery_bitline import ALL_BITLINE, PERIPHERY
 from .phone_target import PRESET
 from .placeholders import UNCALIBRATED
 
@@ -100,6 +100,8 @@ REDUCED_JOINTS = ("none", "joint10")
 SOURCES = {
     "HBFound (Xu, Li, Xie, arXiv 2612.39128, 2026-12-23)": "https://arxiv.org/abs/2612.39128",
     "VLSI Korea summary of HBFound (latencies, setup 290 ns + 20 ns)": "https://www.vlsi.kr/en/hbfound-hbf-en/",
+    "Tanzawa & Makino, low-power BL path from 1.2 V VDDQ (JLPEA 2024)": "https://www.mdpi.com/2079-9268/14/1/12",
+    "Tanzawa, NAND flash design for 30% power reduction (FMS 2024)": "https://files.futurememorystorage.com/proceedings/2024/20240807_SUST-202-1_Tanzawa.pdf",
     "On-chip charge pump design for 3D NAND, industry perspective (Integration 2023; power shares)": "https://www.sciencedirect.com/science/article/abs/pii/S0167926023001359",
     "Lee, Kim, Han, joint expert count and precision (arXiv 2612.31103, 2026-12-18)": "https://arxiv.org/abs/2612.31103",
 }
@@ -141,27 +143,44 @@ def run_read(base_key: str, read_key: str, moe_layers: int | None = 6) -> dict:
 
 @dataclass(frozen=True)
 class Lever:
-    """A change that cuts read energy: array parameters lowered (``llm_nand.per_bit``) and a
-    factor on the periphery energy. Values and sources are those of ``periphery_bitline``."""
+    """A change that cuts read energy: array parameters lowered (``llm_nand.per_bit``), a
+    factor on the periphery energy, and extra time per sensed page (``switch_ns``, the supply
+    switch before sensing). ``source``: 有出处 / 占位 / 无出处."""
     key: str
     label: str
     array: dict
     periph_x: float = 1.0
+    switch_ns: float = 0.0
+    source: str = "占位"
 
 
-_BL = {lab: kw for lab, _, kw, _ in BITLINE}
 _PER = {lab: f for lab, f, _ in PERIPHERY}
-_PRE, _SWING = "预充取自 1.2 V（VDDQ precharge）", "位线摆幅 0.3 V"
 _P12, _PADV = "外围逻辑和偏置改由 1.2 V（VCCQ）供电", "先进工艺键合 CMOS：0.8 V，电流减半"
+# Tanzawa & Makino (JLPEA 2024; FMS 2024): bitline charged to about 0.5 V from VDDQ 1.2 V instead
+# of a 3 V supply; bitline path -55% (SPICE) to -59% (180 nm test chip, estimated); an N-well
+# switch of about 100 ns before sensing (+2% on a 5 us bitline access); area about 0.1%. Sense
+# margin is kept by boosting the sense node to 2 V (no number); no bit-error data.
+PRE_SWITCH_NS = 100.0
+_PRE = {"v_dd": 1.2}
+_PRE05 = {"v_dd": 1.2, "v_bl": 0.5}
 LEVERS = [
-    Lever("none", "不改", {}),
-    Lever("pre12", "位线预充取自 1.2 V（1.8 V 降到 1.2 V）", _BL[_PRE]),
-    Lever("swing03", "位线摆幅 0.3 V（0.7 V 降到 0.3 V）", _BL[_SWING]),
-    Lever("bl_all", "位线手段全用（预充 1.2 V、摆幅 0.3 V、分段、少挂串、感测放大器省电）", ALL_BITLINE),
-    Lever("per12", "外围改由 1.2 V 供电", {}, _PER[_P12]),
-    Lever("per_adv", "外围用先进工艺键合 CMOS（0.8 V、电流减半）", {}, _PER[_PADV]),
-    Lever("pre12_per12", "位线预充 1.2 V + 外围 1.2 V", _BL[_PRE], _PER[_P12]),
-    Lever("swing03_per12", "位线摆幅 0.3 V + 外围 1.2 V", _BL[_SWING], _PER[_P12]),
+    Lever("none", "不改", {}, source="—"),
+    Lever("pre12", "位线预充取自 1.2 V，位线 0.7 V（模型原值），每次读多 100 ns 切换", _PRE,
+          switch_ns=PRE_SWITCH_NS, source="有出处（Tanzawa 2024）"),
+    Lever("pre12_bl05", "位线预充取自 1.2 V，位线 0.5 V（论文的电平），每次读多 100 ns 切换", _PRE05,
+          switch_ns=PRE_SWITCH_NS, source="有出处（Tanzawa 2024）"),
+    Lever("swing05", "位线摆幅 0.5 V（0.7 V 降到 0.5 V）", {"v_bl": 0.5}, source="有出处（常规电平）"),
+    Lever("swing03", "位线摆幅 0.3 V（只作对照）", {"v_bl": 0.3}, source="无出处"),
+    Lever("bl_all", "位线手段全用（预充 1.2 V、摆幅 0.3 V、分段、少挂串、感测放大器省电）", ALL_BITLINE,
+          switch_ns=PRE_SWITCH_NS, source="大半占位"),
+    Lever("per12", "外围改由 1.2 V 供电", {}, _PER[_P12], source="占位"),
+    Lever("per_adv", "外围用先进工艺键合 CMOS（0.8 V、电流减半）", {}, _PER[_PADV], source="占位"),
+    Lever("pre12_per12", "位线预充 1.2 V（位线 0.7 V）+ 外围 1.2 V", _PRE, _PER[_P12], PRE_SWITCH_NS,
+          "预充有出处，外围占位"),
+    Lever("pre12_bl05_per12", "位线预充 1.2 V（位线 0.5 V）+ 外围 1.2 V", _PRE05, _PER[_P12], PRE_SWITCH_NS,
+          "预充有出处，外围占位"),
+    Lever("swing05_per12", "位线摆幅 0.5 V + 外围 1.2 V", {"v_bl": 0.5}, _PER[_P12],
+          source="摆幅有出处，外围占位"),
 ]
 LEVER_READ, LEVER_JOINT = "coact_dp", "joint10"  # the main configuration
 
@@ -184,6 +203,11 @@ def periphery_die_w(planes: int, page: int, tR_us: float) -> float:
 
 
 def evaluate(s: dict, j: Joint, lv: Lever = LEVERS[0]) -> dict:
+    if lv.switch_ns:
+        # Every sensed page waits for the supply switch: the flash part stretches by the ratio
+        # of sense times (an upper bound where the datapath, not sensing, sets the pace).
+        f = (s["t_eff_us"] + lv.switch_ns * 1e-3) / s["t_eff_us"]
+        s = {**s, "T_sim": s["T_sim"] + s["flash_s"] * (f - 1), "flash_s": s["flash_s"] * f}
     sensed0 = s["routed"] + s["shared"] + s["rest"]
     sensed = s["routed"] * j.routed_x + s["shared"] + s["rest"]
     flash = s["flash_s"] * sensed / sensed0
@@ -286,11 +310,14 @@ def report(rows: list[dict]) -> str:
             lab = {lv.key: lv.label for lv in LEVERS}
             L += ["", "### 省读能耗的手段（主配置：全部同块 + 数据通路配快读 + 预算 10 bit）", "",
                   "中间档卡在功耗（只看 die 远小于 token 时间），所以要到 20 ms 得降每 token 的读能耗：3.5 W 下是 70 mJ。",
-                  "", "| 手段 | 每 bit pJ（中间档） | 每 token mJ（中间档） | token 时间 ms（乐观 / 中间 / 悲观） | "
-                  "中间档范围 ms（下界 – 上界） |", "| --- | --- | --- | --- | --- |"]
+                  "", "| 手段 | 数的来源 | 每 bit pJ（中间档） | 每 token mJ（中间档） | 只看 die ms | "
+                  "token 时间 ms（乐观 / 中间 / 悲观） | 中间档范围 ms（下界 – 上界） |",
+                  "| --- | --- | --- | --- | --- | --- | --- |"]
+            src = {lv.key: lv.source for lv in LEVERS}
             for r in lr:
-                L.append(f"| {lab[r['lever']]} | {r['pj_mid']:.2f} | {r['E_mid_mJ']:.0f} | {_ms(r)} | "
-                         f"{r['T_mid_sense_ms']:.0f} – {r['T_mid_die_ms']:.0f} |")
+                L.append(f"| {lab[r['lever']]} | {src[r['lever']]} | {r['pj_mid']:.2f} | {r['E_mid_mJ']:.0f} | "
+                         f"{r['T_die_ms']:.1f} | {_ms(r)} | "
+                         f"{r['T_mid_sense_ms']:.1f} – {r['T_mid_die_ms']:.1f} |")
         L.append("")
     L += ["## 每条的出处和说明", ""]
     L += [f"- {j.label}：路由专家字节 × {j.routed_x:.3f}。{j.note}" for j in JOINTS if j.key != "none"]
@@ -300,9 +327,14 @@ def report(rows: list[dict]) -> str:
           "外围按时间耗电的依据：数据手册给的是读忙时的电流（mA）；业界综述说电荷泵约占 NAND 总功耗 40%，"
           "控制器 22%，感测稳压 13%，参考电压 9%，都是偏置型电路。没找到按“只在感测时”和“整个读期间”拆分的数，"
           "三种规则是按电路原理定的上下界。",
-          "- 省读能耗的手段：数和出处同 `periphery-bitline`（`results/periphery_bitline.md`）。位线预充 1.2 V 和"
-          "摆幅 0.5 V 有论文实测，摆幅 0.3 V 来自专利，外围 1.2 V 和先进工艺是占位；都按中间档的阵列参数往下改，"
-          "外围按系数缩小。",
+          "- 位线预充取自 1.2 V：Tanzawa 与 Makino（JLPEA 2024，FMS 2024）把位线从 1.2 V 的 I/O 电源（VDDQ）充到约 0.5 V，"
+          "原来取自 3 V。位线路径能耗省 55%（仿真）到 59%（180 nm 测试芯片，按实测推算），整颗 die 估计省 20% 到 40%；"
+          "感测前要切一次电源，约 100 ns（按 5 µs 的位线访问时间约多 2%），面积约多 0.1%。感测裕量（sense margin）"
+          "靠把感测节点升到 2 V 保住，没给数字，也没给误码率；测试芯片的位线和存储单元是电阻、电容和普通晶体管搭的，"
+          "不是真 NAND。本模块按每页多 100 ns 算，闪存部分按感测时间等比拉长（数据通路是瓶颈时偏保守）。",
+          "- 位线摆幅（这里指位线预充电平）：常规约 0.5 V 有出处（同上）；0.3 V 原来引的专利没能再核对，也没找到实测，"
+          "只作对照。降低位线电压会减小单元电流、可能要更长感测时间或损失裕量，没找到定量的数，本模块没算这项代价。",
+          "- 外围 1.2 V 和先进工艺键合 CMOS 是占位，数沿用 `periphery-bitline`；都按中间档的阵列参数往下改，外围按系数缩小。",
           "- 读变快后，专家缓存把更多命中留给闪存读（缓存按时间平衡，不看能耗），所以感测字节比固定 tR 时多 6% 到 10%。",
           "- 按 token 选个数和位宽：精度掉多少是论文在 Qwen3-30B-A3B 上的结果，K2 上没验证；"
           "它和门控分数降精度都在决定每个专家的位宽，所以只比较不叠加；专家缓存的 DRAM 读没跟着减（保守）。", ""]

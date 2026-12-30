@@ -80,6 +80,9 @@ def test_energy_levers_only_cut_energy():
     for lv in LEVERS[1:]:
         r = evaluate(_s(0.7, 40), j, lv)
         assert r["lever"] == lv.key
-        assert r["T_die_ms"] == base["T_die_ms"]
+        if lv.switch_ns:
+            assert r["T_die_ms"] > base["T_die_ms"]
+        else:
+            assert r["T_die_ms"] == base["T_die_ms"]
         assert r["E_mid_mJ"] < base["E_mid_mJ"]
         assert r["T_mid_die_ms"] >= r["T_mid_ms"] >= r["T_mid_sense_ms"]
