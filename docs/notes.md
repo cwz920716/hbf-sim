@@ -22,6 +22,7 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 | # | 决定 | 理由 | 状态 |
 | --- | --- | --- | --- |
+| D90 | 省能耗手段换成有出处的数：位线预充 1.2 V 按 Tanzawa 2024（位线 0.7 V 和 0.5 V 两档，每次读多 100 ns 切换），位线摆幅用有出处的 0.5 V，0.3 V 只作对照；外围 1.2 V 仍是占位 | 摆幅 0.3 V 没找到实测；预充有仿真和 180 nm 测试芯片，没给裕量和误码率。用户：“尝试一下” | proposed |
 | D89 | 中间档的 20 ms 路线看读能耗，不看延迟重叠；主配置上对比省能耗手段，数和出处沿用 `periphery-bitline` | 全猜对的路由预测不改结果；中间档 27 ms 是功耗下限，die 只要 10.7 ms。用户：“加进去并合并” | proposed |
 
 ---
