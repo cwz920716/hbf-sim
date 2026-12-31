@@ -88,10 +88,10 @@ def _joint_x(budget: float, k: float, scale_bits: float = 0.5) -> float:
 
 JOINTS = [
     Joint("none", "不改", 1.0, ""),
-    Joint("count6", "每 token 只算前 6 个专家（8 个里留 2/3），不降位宽", 6 / 8,
+    Joint("count6", "每 token 只算前 6 个专家（8 个里留 2/3），不降位宽（减专家，不用）", 6 / 8,
           "Steimle 等 2026（arXiv 2609.25809）：12 个细粒度 MoE 上留 ⌈2K/3⌉ 个专家平均保住 98.8% 的分数，"
           "Qwen3-30B-A3B 从 67.49 到 66.79；再少掉得快（8 留 3 时数学和代码只剩 73.6%）。K2 上没验证"),
-    Joint("count331", "每 token 平均 3.31 个专家，不降位宽（只作对照）", 3.31 / 8,
+    Joint("count331", "每 token 平均 3.31 个专家，不降位宽（减专家，不用）", 3.31 / 8,
           "3.31 是按 token 选个数和位宽那篇在预算 10 bit 下的个数；不降位宽时精度没有出处，按上一条看会掉很多"),
     Joint("bitplane_real", "门控分数降精度，可达（PR #13，HOBBIT；降位宽，不用）", BITPLANE_REAL,
           "30% 专家 2 bit、3% 跳过"),
@@ -224,10 +224,10 @@ LEVERS = [
           source="摆幅和外围分解有出处"),
 ]
 # The main configuration. 2026-12-31 the user: "不能降精度", so no lever that lowers bit width.
-# "none" keeps every expert at 4 bits and top-8; "count6" only cuts the expert count (sourced);
-# "joint10" (count and bit width) is kept as the old comparison.
+# Then "减专家也不行": every token keeps its 8 experts at 4 bits ("none"). The other joints,
+# count-only and count plus bit width, stay in the joint table only as a comparison.
 LEVER_READ, LEVER_JOINT = "coact_dp", "none"
-LEVER_JOINTS = ("none", "count6", "joint10")
+LEVER_JOINTS = ("none",)
 
 
 # When the die's periphery (charge pumps, regulators, references, controller) draws. Its
@@ -350,7 +350,7 @@ def report(rows: list[dict]) -> str:
             L.append(f"| {rl[r['read']]} | {jl[r['joint']]} | {r['sensed_GB']:.2f} | "
                      f"{r['T_die_ms']:.1f} | {_ms(r)} | {1e3 / r['T_mid_ms']:.1f} | "
                      f"{r['T_mid_sense_ms']:.0f} – {r['T_mid_die_ms']:.0f} |")
-        heads = {"none": "专家全部 4 bit、top-8（不降精度）", "count6": "只减专家个数：每 token 算前 6 个，4 bit 不变",
+        heads = {"none": "每 token 固定 8 个专家、4 bit（不降精度、不减专家）", "count6": "只减专家个数：每 token 算前 6 个，4 bit 不变",
                  "joint10": "按 token 选个数和位宽，预算 10 bit（降位宽，旧主配置，只作对照）"}
         for jk in LEVER_JOINTS:
             lr = [r for r in rows if r["base"] == b and r["read"] == LEVER_READ and r["joint"] == jk]
@@ -401,7 +401,7 @@ def report(rows: list[dict]) -> str:
           f"- 位线读电平是配置项：configs/defaults.toml 的 mid_v_bl（现在 {MID_V_BL:g} V），单次运行可用环境变量 HBF_MID_V_BL 覆盖；"
           "0.7 V 是 FlashPower 的旧值，约 0.5 V 是常规读电平（D93）。",
           "- 2026-12-31 用户说“不能降精度”：主配置改成专家全部 4 bit、top-8；降位宽的手段（PR #13 门控分数降精度、"
-          "按 token 选位宽）只留作对照。只减专家个数单列，有出处的是 8 留 6。",
+          "按 token 选位宽）只留作对照。用户又说“减专家也不行”：每 token 固定 8 个专家，减专家个数也只留作对照。",
           "- 按 token 选个数和位宽：精度掉多少是论文在 Qwen3-30B-A3B 上的结果，K2 上没验证；"
           "它和门控分数降精度都在决定每个专家的位宽，所以只比较不叠加；专家缓存的 DRAM 读没跟着减（保守）。", ""]
     L += ["## 没找到的", ""] + [f"- {x}" for x in NOT_FOUND]
