@@ -154,9 +154,11 @@ SOURCES = {
 def per_bit(end: str, planes: int, page_bytes: int, tR_us: float, hold: float,
             array: dict | None = None) -> dict:
     """``flash_energy.per_bit`` with array parameters lowered (a change never makes an end
-    worse: a value above the end's own is ignored; not for the knobs end)."""
+    worse: a value above the end's own is ignored; not for the knobs end). The bitline level
+    ``v_bl`` of the middle end is the exception: it is a setting (``mid_v_bl``), so a lever that
+    names it sets it exactly, and the old 0.7 V stays comparable when the default is 0.5 V."""
     p0 = array_params(end, hold)
-    p = replace(p0, **{k: min(v, getattr(p0, k)) for k, v in (array or {}).items()})
+    p = replace(p0, **{k: v if k == "v_bl" and end.startswith("mid") else min(v, getattr(p0, k)) for k, v in (array or {}).items()})
     a = array_breakdown(p)
     per = periphery_pj_per_bit(planes, page_bytes, tR_us)
     out = {**a, "die_fixed": per["die_fixed"], "plane_bias": per["plane_bias"]}
