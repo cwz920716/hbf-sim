@@ -22,6 +22,7 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 | # | 决定 | 理由 | 状态 |
 | --- | --- | --- | --- |
+| D96 | 读能耗叠加表（read-energy-stack）：从中间档最好情况（149 mJ、42.6 ms）逐项加手段，只用有出处的到 41.5 ms，六项推测全加到 68.5 mJ、19.6 ms；不改主配置 | 位线 0.8 V 电源、分段位线、感测放大器 100 fJ、外部 VPP、控制器 1.2 V 都没有实测数；乘加能耗没算。用户：“查怎么降读能耗” | proposed |
 | D94 | 不降精度、不减专家：每 token 固定 8 个专家、4 bit；PR #13 门控分数降精度、按 token 选位宽和只减专家个数（8 留 6 等）都只作对照。中间档最好 42.5 ms（位线 0.5 V，预充 1.2 V + 外围 2.5 V）/ 48.9 ms（0.7 V） | 用户 12-31：“不能降精度”，随后“减专家也不行” | proposed |
 | D95 | 位线读电平做成配置项：configs/defaults.toml 的 mid_v_bl（单次运行可用环境变量 HBF_MID_V_BL）；0.7 V 保留为可选 | 用户 12-31 对改默认 0.5 V：“可以试试，但要保证可以撤销” | proposed |
 | D93 | 位线 0.5 V 是常规读电平：四处出处一致（Tanzawa 2024、Makino 与 Tanzawa 2022、Micron 专利 US8169830、3D NAND TCAD 研究 Sensors 2023）；中间档原值 0.7 V 只来自 FlashPower（2013，平面 NAND），建议中间档位线默认改 0.5 V（未改，等用户定，改了会动所有结果的基线：27.1 → 23.1 ms） | 没找到 0.5 V 对感测裕量和误码率的定量代价，但它是默认电平，不是降出来的。用户：“all” | proposed |

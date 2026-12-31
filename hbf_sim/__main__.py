@@ -105,6 +105,13 @@ def cmd_periphery_bitline(a) -> int:
     return 0
 
 
+def cmd_read_energy_stack(a) -> int:
+    from .read_energy_stack import read_energy_stack
+    rows = read_energy_stack(a.out)
+    print(f"{len(rows)} rows; wrote {Path(a.out) / 'read_energy_stack.md'}")
+    return 0
+
+
 def cmd_plot(a) -> int:
     from .plots import plot_all
     for p in plot_all(a.results, a.out):
@@ -238,6 +245,10 @@ def main(argv=None) -> int:
     pb.add_argument("results", nargs="?", default="results")
     pb.add_argument("--out", default="results")
     pb.set_defaults(fn=cmd_periphery_bitline)
+    rs = sub.add_parser("read-energy-stack", help="exploratory: read-energy cuts stacked on the "
+                                                  "best mid-end case, sourced vs guessed")
+    rs.add_argument("--out", default="results")
+    rs.set_defaults(fn=cmd_read_energy_stack)
     q = sub.add_parser("llm-nand", help="exploratory: a NAND die made only for LLM inference, "
                                         "change by change (cited values and placeholders)")
     q.add_argument("--out", default="results")
