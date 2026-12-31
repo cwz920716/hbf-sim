@@ -23,4 +23,5 @@ jobs:
       - run: python -m hbf_sim ecc-phone --reduced --out reduced-results --workers 1
       - run: python -m hbf_sim llm-nand --reduced --out reduced-results
       - run: python -m hbf_sim state-read --reduced --out reduced-results
+      - run: python -m hbf_sim read-energy-stack --out reduced-results
       - run: python -m hbf_sim prefill --reduced --out reduced-results --workers 2
