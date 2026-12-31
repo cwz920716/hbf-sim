@@ -34,7 +34,10 @@ ECC decoders are not counted.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, replace
+
+from .config import CONFIG_DIR, load_toml
 
 # Frontgrade UT81NDQ512G8T (2022), 4Tb TLC, "B17A" die (my inference: Micron 64-layer):
 # ICC1 typical in SLC mode for 1, 2 and 4 planes, VCC typical, tR SLC typical, 16 KiB pages.
@@ -98,12 +101,27 @@ def array_breakdown(p: ArrayParams) -> dict:
             "array": bl + cell + wl + sa}
 
 
+# The middle end's read bitline level is a setting: ``mid_v_bl`` in configs/defaults.toml, or the
+# environment variable HBF_MID_V_BL for one run. 0.7 V is FlashPower's (2013, planar NAND); about
+# 0.5 V is the conventional read level (four sources, D93).
+MID_V_BL_LEGACY, MID_V_BL_CONVENTIONAL = 0.7, 0.5
+
+
+def _mid_v_bl() -> float:
+    env = os.environ.get("HBF_MID_V_BL")
+    if env:
+        return float(env)
+    return float(load_toml(CONFIG_DIR / "defaults.toml")["values"].get("mid_v_bl", MID_V_BL_LEGACY))
+
+
+MID_V_BL = _mid_v_bl()
+
 # Ranges for each parameter. Sources and status are in PARAM_SOURCES.
 ARRAY = {
     "low": ArrayParams(bl_len_mm=2.0, c_wire_fF_um=0.1, c_drains_pF=0.2, v_bl=0.5, v_dd=1.2,
                        i_cell_nA=10, t_sense_us=1.0, n_wl=200, sub_blocks=4, c_cell_fF=0.02,
                        v_pass=4.5, eta=0.6, hold=1, e_sa_fJ=100),
-    "mid": ArrayParams(bl_len_mm=3.0, c_wire_fF_um=0.15, c_drains_pF=0.35, v_bl=0.7, v_dd=1.8,
+    "mid": ArrayParams(bl_len_mm=3.0, c_wire_fF_um=0.15, c_drains_pF=0.35, v_bl=MID_V_BL, v_dd=1.8,
                        i_cell_nA=50, t_sense_us=2.0, n_wl=300, sub_blocks=4, c_cell_fF=0.04,
                        v_pass=5.0, eta=0.4, hold=1, e_sa_fJ=325),
     "high": ArrayParams(bl_len_mm=4.0, c_wire_fF_um=0.2, c_drains_pF=0.5, v_bl=1.0, v_dd=2.5,
@@ -174,7 +192,7 @@ def wordline_lever_table() -> list[tuple[str, str, float, float]]:
 KNOB_LIST = [
     ("位线分段（bitline segmentation）", "bl_len_mm", 1.0, "位线长 3 mm 降到 1 mm，C_BL 约降到 1/3"),
     ("挂的串少（fewer strings per bitline）", "c_drains_pF", 0.1, "漏极电容 0.35 降到 0.1 pF"),
-    ("位线摆幅小（bitline swing）", "v_bl", 0.3, "0.7 V 降到 0.3 V"),
+    ("位线摆幅小（bitline swing）", "v_bl", 0.3, f"{MID_V_BL:g} V 降到 0.3 V"),
     ("低压电源（bonded CMOS supply）", "v_dd", 1.0, "1.8 V 降到 1.0 V，键合 CMOS 直接供电"),
     ("每串层数少（layers per string）", "n_wl", 128, "300 层降到 128 层，要充的字线少"),
     ("导通电压低（pass voltage）", "v_pass", 3.5, "pSLC 只要高过一个编程态，5 V 降到 3.5 V"),
@@ -189,7 +207,7 @@ PARAM_SOURCES = [
     ("位线长度", "2 / 3 / 4 mm", "占位：按 die 面积和 plane 数估（YMTC 232 层 1Tb 68 mm²、6 plane，TechInsights）"),
     ("位线导线电容", "0.1 / 0.15 / 0.2 fF/µm", "低端是 Ko 等 2026 的建模假设（40 nm 间距）；更密的间距取更高，占位"),
     ("位线上串的漏极电容", "0.2 / 0.35 / 0.5 pF", "占位：每条位线挂几千个串，每个约 0.1 fF"),
-    ("位线预充电压", "0.5 / 0.7 / 1.0 V", "FlashPower 默认摆幅 0.7 V；Kim 等 JSSC 2021 位线稳在 0.8 V；Toshiba 专利 US9190156 预充 1.5 V、源线 1.2 V（摆幅 0.3 V）"),
+    ("位线预充电压", f"0.5 / {MID_V_BL:g} / 1.0 V", "中间档可设（configs/defaults.toml 的 mid_v_bl）；约 0.5 V 是常规读电平（D93）；FlashPower 默认摆幅 0.7 V；Kim 等 JSSC 2021 位线稳在 0.8 V；Toshiba 专利 US9190156 预充 1.5 V、源线 1.2 V（摆幅 0.3 V）"),
     ("预充的电源电压", "1.2 / 1.8 / 2.5 V", "占位：键合 CMOS 的低压电源到传统 VCC"),
     ("导通单元电流", "10 / 50 / 100 nA，感测 1 / 2 / 5 µs", "低端是 Ko 等 2026 的 I_on 假设；其余占位"),
     ("每串字线数（层数）", "200 / 300 / 332", "Kioxia 332 层（2025）；Samsung 400 层；本设计没定层数，占位"),

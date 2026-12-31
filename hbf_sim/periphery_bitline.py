@@ -18,7 +18,7 @@ import csv
 from dataclasses import replace
 from pathlib import Path
 
-from .flash_energy import array_breakdown, periphery_pj_per_bit, with_wordline
+from .flash_energy import MID_V_BL, array_breakdown, periphery_pj_per_bit, with_wordline
 from .phone_package import DRAM_PJ_PER_BIT, POWER_W, energy_per_token_J, power_floor_s, pj_needed
 from .placeholders import UNCALIBRATED
 
@@ -43,9 +43,9 @@ PERIPHERY = [
 BITLINE = [
     ("预充取自 1.2 V（VDDQ precharge）", "预充电源 1.8 V 降到 1.2 V", {"v_dd": 1.2},
      "Makino 与 Tanzawa 2022（65 nm 估算）、Tanzawa FMS 2024（180 nm 实测）：位线路径省约 60%，整片读功耗省约 30%"),
-    ("位线摆幅 0.5 V（bitline swing）", "0.7 V 降到 0.5 V", {"v_bl": 0.5},
+    ("位线摆幅 0.5 V（bitline swing）", f"{MID_V_BL:g} V 降到 0.5 V", {"v_bl": 0.5},
      "同上两篇用 0.5 V"),
-    ("位线摆幅 0.3 V", "0.7 V 降到 0.3 V", {"v_bl": 0.3},
+    ("位线摆幅 0.3 V", f"{MID_V_BL:g} V 降到 0.3 V", {"v_bl": 0.3},
      "Toshiba 专利 US9190156：预充 1.5 V、源线 1.2 V"),
     ("位线分段（divided bitline）", "位线长 3 mm 降到 1.5 mm", {"bl_len_mm": 1.5},
      "Address-Dependent Divided-Bit-Line NAND（TechRxiv 2024）只看到标题，原文打不开；减半是占位"),

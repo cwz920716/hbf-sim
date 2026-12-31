@@ -34,6 +34,7 @@ xfer_routing_ahead = 1     # transfer baseline: routing known this many layers a
 xfer_stream_through = false
 xfer_iface = "1x"          # transfer baseline interface: "Nx" the preset's, "planes", or GB/s
 seed = 1
+mid_v_bl = 0.7             # read bitline level of the middle array end, V: 0.7 (FlashPower 2013) or 0.5 (conventional, D93)
 
 [tags]
 context = "design"
@@ -56,3 +57,4 @@ t_dec_us = "uncalibrated"
 t_ctrl_us = "uncalibrated"
 embed_read_us = "uncalibrated, new assumption (embed_read)"
 xfer_q_scale = "uncalibrated, assumption (D4)"
+mid_v_bl = "uncalibrated; 0.5 V has four sources (D93), 0.7 V only FlashPower"

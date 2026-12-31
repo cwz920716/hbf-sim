@@ -8,6 +8,8 @@ def test_each_bitline_lever_saves():
     p0 = with_wordline("mid", 6)
     base = array_breakdown(p0)["array"]
     for _, _, kw, _ in BITLINE:
+        if replace(p0, **kw) == p0:  # e.g. bitline 0.5 V when the configured default is 0.5 V
+            continue
         assert array_breakdown(replace(p0, **kw))["array"] < base
     assert array_breakdown(replace(p0, **ALL_BITLINE))["bitline"] < 0.2 * array_breakdown(p0)["bitline"]
 
