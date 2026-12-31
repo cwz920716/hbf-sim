@@ -84,5 +84,9 @@ def test_energy_levers_only_cut_energy():
             assert r["T_die_ms"] > base["T_die_ms"]
         else:
             assert r["T_die_ms"] == base["T_die_ms"]
-        assert r["E_mid_mJ"] < base["E_mid_mJ"]
+        if set(lv.array) == {"v_bl"}:  # a bitline level: cheaper only if below the configured default
+            from hbf_sim.flash_energy import MID_V_BL
+            assert (r["E_mid_mJ"] - base["E_mid_mJ"]) * (lv.array["v_bl"] - MID_V_BL) >= 0
+        else:
+            assert r["E_mid_mJ"] < base["E_mid_mJ"]
         assert r["T_mid_die_ms"] >= r["T_mid_ms"] >= r["T_mid_sense_ms"]

@@ -39,6 +39,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .explore import configure, simulate
+from .flash_energy import MID_V_BL
 from .llm_nand import BITPLANE_AGGR, BITPLANE_REAL, END_LABEL, ENDS, per_bit
 from .phone_package import (DRAM_PJ_PER_BIT, LOCALITY_BASE, PHONE_DRAM_GBPS, PHONE_IO_GBPS,
                             Case, bytes_breakdown, hold_pages, power_floor_s)
@@ -87,15 +88,20 @@ def _joint_x(budget: float, k: float, scale_bits: float = 0.5) -> float:
 
 JOINTS = [
     Joint("none", "不改", 1.0, ""),
-    Joint("bitplane_real", "门控分数降精度，可达（PR #13，HOBBIT）", BITPLANE_REAL,
+    Joint("count6", "每 token 只算前 6 个专家（8 个里留 2/3），不降位宽", 6 / 8,
+          "Steimle 等 2026（arXiv 2609.25809）：12 个细粒度 MoE 上留 ⌈2K/3⌉ 个专家平均保住 98.8% 的分数，"
+          "Qwen3-30B-A3B 从 67.49 到 66.79；再少掉得快（8 留 3 时数学和代码只剩 73.6%）。K2 上没验证"),
+    Joint("count331", "每 token 平均 3.31 个专家，不降位宽（只作对照）", 3.31 / 8,
+          "3.31 是按 token 选个数和位宽那篇在预算 10 bit 下的个数；不降位宽时精度没有出处，按上一条看会掉很多"),
+    Joint("bitplane_real", "门控分数降精度，可达（PR #13，HOBBIT；降位宽，不用）", BITPLANE_REAL,
           "30% 专家 2 bit、3% 跳过"),
-    Joint("bitplane_aggr", "门控分数降精度，激进（PR #13，MatMoE）", BITPLANE_AGGR, "平均 2.75 bit"),
-    Joint("joint10", "按 token 选个数和位宽，预算 10 bit", _joint_x(10, 3.31),
+    Joint("bitplane_aggr", "门控分数降精度，激进（PR #13，MatMoE；降位宽，不用）", BITPLANE_AGGR, "平均 2.75 bit"),
+    Joint("joint10", "按 token 选个数和位宽，预算 10 bit（降位宽，不用）", _joint_x(10, 3.31),
           "论文表 1：平均 3.31 个专家；比 BF16 掉 1.3 到 3.0 个百分点（论文的整体范围）"),
-    Joint("joint8", "按 token 选个数和位宽，预算 8 bit", _joint_x(8, 3.31 * 0.8),
+    Joint("joint8", "按 token 选个数和位宽，预算 8 bit（降位宽，不用）", _joint_x(8, 3.31 * 0.8),
           "专家个数按预算比例假设为 2.65（占位）"),
 ]
-REDUCED_JOINTS = ("none", "joint10")
+REDUCED_JOINTS = ("none", "count6", "joint10")
 
 SOURCES = {
     "HBFound (Xu, Li, Xie, arXiv 2612.39128, 2026-12-23)": "https://arxiv.org/abs/2612.39128",
@@ -184,15 +190,16 @@ PER25_CTL12 = PUMP + (SENSE_REG + REST) * _V25 + CTRL_REF * 1.2 / 3.3
 # switch of about 100 ns before sensing (+2% on a 5 us bitline access); area about 0.1%. Sense
 # margin is kept by boosting the sense node to 2 V (no number); no bit-error data.
 PRE_SWITCH_NS = 100.0
-_PRE = {"v_dd": 1.2}
+_PRE = {"v_dd": 1.2, "v_bl": 0.7}
 _PRE05 = {"v_dd": 1.2, "v_bl": 0.5}
 LEVERS = [
-    Lever("none", "不改", {}, source="—"),
-    Lever("pre12", "位线预充取自 1.2 V，位线 0.7 V（模型原值），每次读多 100 ns 切换", _PRE,
+    Lever("none", f"不改（位线 {MID_V_BL:g} V，模型默认值）", {}, source="—"),
+    Lever("bl07", "位线电平 0.7 V（FlashPower 的值，旧默认）", {"v_bl": 0.7}, source="只有 FlashPower 2013"),
+    Lever("pre12", "位线预充取自 1.2 V，位线 0.7 V，每次读多 100 ns 切换", _PRE,
           switch_ns=PRE_SWITCH_NS, source="预充有出处；0.7 V 位线没有 3D NAND 出处"),
     Lever("pre12_bl05", "位线预充取自 1.2 V，位线 0.5 V（论文的电平），每次读多 100 ns 切换", _PRE05,
           switch_ns=PRE_SWITCH_NS, source="有出处（Tanzawa 2024；0.5 V 是常规读电平）"),
-    Lever("swing05", "位线电平 0.5 V（常规读电平；模型中间档原值 0.7 V）", {"v_bl": 0.5},
+    Lever("swing05", "位线电平 0.5 V（常规读电平）", {"v_bl": 0.5},
           source="有出处（四处一致：常规读电平）"),
     Lever("swing03", "位线摆幅 0.3 V（只作对照）", {"v_bl": 0.3}, source="无出处"),
     Lever("bl_all", "位线手段全用（预充 1.2 V、摆幅 0.3 V、分段、少挂串、感测放大器省电）", ALL_BITLINE,
@@ -216,7 +223,11 @@ LEVERS = [
     Lever("swing05_per25", "位线摆幅 0.5 V + 外围 2.5 V", {"v_bl": 0.5}, PER25,
           source="摆幅和外围分解有出处"),
 ]
-LEVER_READ, LEVER_JOINT = "coact_dp", "joint10"  # the main configuration
+# The main configuration. 2026-12-31 the user: "不能降精度", so no lever that lowers bit width.
+# "none" keeps every expert at 4 bits and top-8; "count6" only cuts the expert count (sourced);
+# "joint10" (count and bit width) is kept as the old comparison.
+LEVER_READ, LEVER_JOINT = "coact_dp", "none"
+LEVER_JOINTS = ("none", "count6", "joint10")
 
 
 # When the die's periphery (charge pumps, regulators, references, controller) draws. Its
@@ -279,7 +290,7 @@ def run(reduced: bool = False, moe_layers: int | None = 6) -> list[dict]:
             s = run_read(b, rk, moe_layers)
             for j in joints:
                 rows.append(evaluate(s, j))
-                if rk == LEVER_READ and j.key == LEVER_JOINT:
+                if rk == LEVER_READ and j.key in LEVER_JOINTS:
                     rows += [evaluate(s, j, lv) for lv in LEVERS[1:]]
     return rows
 
@@ -318,7 +329,6 @@ def report(rows: list[dict]) -> str:
          "原来 top-8 × 4 bit 是 32。", ""]
     for b in dict.fromkeys(r["base"] for r in rows):
         br = [r for r in rows if r["base"] == b and r["lever"] == "none"]
-        lr = [r for r in rows if r["base"] == b and r["read"] == LEVER_READ and r["joint"] == LEVER_JOINT]
         L += [f"## {BASE_LABEL[b]}", "",
               "### 读延迟按状态计时（模型不动）", "",
               "| 读模型 | 平均感测 µs/页 | 开块占比 | 只看 die ms | 每 bit pJ（中间档） | "
@@ -340,9 +350,14 @@ def report(rows: list[dict]) -> str:
             L.append(f"| {rl[r['read']]} | {jl[r['joint']]} | {r['sensed_GB']:.2f} | "
                      f"{r['T_die_ms']:.1f} | {_ms(r)} | {1e3 / r['T_mid_ms']:.1f} | "
                      f"{r['T_mid_sense_ms']:.0f} – {r['T_mid_die_ms']:.0f} |")
-        if len(lr) > 1:
+        heads = {"none": "专家全部 4 bit、top-8（不降精度）", "count6": "只减专家个数：每 token 算前 6 个，4 bit 不变",
+                 "joint10": "按 token 选个数和位宽，预算 10 bit（降位宽，旧主配置，只作对照）"}
+        for jk in LEVER_JOINTS:
+            lr = [r for r in rows if r["base"] == b and r["read"] == LEVER_READ and r["joint"] == jk]
+            if len(lr) <= 1:
+                continue
             lab = {lv.key: lv.label for lv in LEVERS}
-            L += ["", "### 省读能耗的手段（主配置：全部同块 + 数据通路配快读 + 预算 10 bit）", "",
+            L += ["", f"### 省读能耗的手段（全部同块 + 数据通路配快读；{heads[jk]}）", "",
                   "中间档卡在功耗（只看 die 远小于 token 时间），所以要到 20 ms 得降每 token 的读能耗：3.5 W 下是 70 mJ。",
                   "", "| 手段 | 数的来源 | 每 bit pJ（中间档） | 每 token mJ（中间档） | 只看 die ms | "
                   "token 时间 ms（乐观 / 中间 / 悲观） | 中间档范围 ms（下界 – 上界） |",
@@ -383,6 +398,10 @@ def report(rows: list[dict]) -> str:
           "（Danesh 与 Heydari），输出电压一定时输入功率不随电源电压降，电源越低还要更多级、损耗更大。所以 1.2 V 只作对照。",
           "- 先进工艺键合 CMOS 是占位，数沿用 `periphery-bitline`。",
           "- 读变快后，专家缓存把更多命中留给闪存读（缓存按时间平衡，不看能耗），所以感测字节比固定 tR 时多 6% 到 10%。",
+          f"- 位线读电平是配置项：configs/defaults.toml 的 mid_v_bl（现在 {MID_V_BL:g} V），单次运行可用环境变量 HBF_MID_V_BL 覆盖；"
+          "0.7 V 是 FlashPower 的旧值，约 0.5 V 是常规读电平（D93）。",
+          "- 2026-12-31 用户说“不能降精度”：主配置改成专家全部 4 bit、top-8；降位宽的手段（PR #13 门控分数降精度、"
+          "按 token 选位宽）只留作对照。只减专家个数单列，有出处的是 8 留 6。",
           "- 按 token 选个数和位宽：精度掉多少是论文在 Qwen3-30B-A3B 上的结果，K2 上没验证；"
           "它和门控分数降精度都在决定每个专家的位宽，所以只比较不叠加；专家缓存的 DRAM 读没跟着减（保守）。", ""]
     L += ["## 没找到的", ""] + [f"- {x}" for x in NOT_FOUND]
