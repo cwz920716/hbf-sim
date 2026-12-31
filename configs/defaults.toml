@@ -34,7 +34,7 @@ xfer_routing_ahead = 1     # transfer baseline: routing known this many layers a
 xfer_stream_through = false
 xfer_iface = "1x"          # transfer baseline interface: "Nx" the preset's, "planes", or GB/s
 seed = 1
-mid_v_bl = 0.7             # read bitline level of the middle array end, V: 0.7 (FlashPower 2013) or 0.5 (conventional, D93)
+mid_v_bl = 0.5             # read bitline level of the middle array end, V: 0.7 (FlashPower 2013) or 0.5 (conventional, D93)
 
 [tags]
 context = "design"
