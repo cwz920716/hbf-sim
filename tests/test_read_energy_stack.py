@@ -10,7 +10,7 @@ def test_stack_starts_at_best_case_and_only_falls():
     assert abs(rs[0]["E_mid_mJ"] - best["E_mid_mJ"]) < 1e-6
     for a, b in zip(rs, rs[1:]):
         assert b["E_mid_mJ"] < a["E_mid_mJ"]
-    parts = ("bitline", "sense_amp", "cell_current", "wordline", "periphery", "dram")
+    parts = ("bitline", "sense_amp", "cell_current", "wordline", "periphery", "dram", "mac")
     for r in rs:
         assert abs(sum(r[f"{p}_mJ"] for p in parts) - r["E_mid_mJ"]) < 0.5
 
