@@ -38,6 +38,7 @@ import csv
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .compute_energy import energy_J, per_position
 from .explore import configure, simulate
 from .flash_energy import MID_V_BL
 from .llm_nand import BITPLANE_AGGR, BITPLANE_REAL, END_LABEL, ENDS, per_bit
@@ -148,13 +149,15 @@ def run_read(base_key: str, read_key: str, moe_layers: int | None = 6) -> dict:
         t_eff = r["mean_sense_us"]
     else:
         hold, t_eff = hold_pages(cfg, c.n_dies), cfg.tR_us
+    pos = lev.m / tau  # positions computed per token kept
+    cp = {k: v * pos for k, v in per_position(cfg).items()}
     return {"base": base_key, "read": read_key, "T_sim": r["T_token_s"],
             "flash_s": r["moe_flash_s"] + r["attn_flash_s"] + r["other_flash_s"],
             "routed": moe - shared, "shared": shared,
             "rest": r["flash_bytes_sensed_per_token"] - moe, "dram": r["dram_bytes_per_token"],
             "planes": cfg.planes, "page": cfg.page_bytes, "tR_us": cfg.tR_us, "hold": hold,
             "t_eff_us": t_eff, "open_share": r["open_share"], "same_wl_share": r["same_wl_share"],
-            "t_mac_us": cfg.t_mac_us or cfg.beta_p * cfg.tR_us, "n_dies": c.n_dies}
+            "t_mac_us": cfg.t_mac_us or cfg.beta_p * cfg.tR_us, "n_dies": c.n_dies, **cp}
 
 
 @dataclass(frozen=True)
@@ -266,7 +269,9 @@ def evaluate(s: dict, j: Joint, lv: Lever = LEVERS[0]) -> dict:
     for end, (ak, pw) in ENDS.items():
         e = per_bit(ak, s["planes"], s["page"], s["t_eff_us"], s["hold"], lv.array)
         arr = e["total"] - e["periphery"]
-        e_rest = 8 * (sensed * arr + s["dram"] * DRAM_PJ_PER_BIT) * 1e-12
+        e_mac = energy_J(s.get("macs_routed", 0.0) * j.routed_x + s.get("macs_other", 0.0),
+                         s.get("main_ops", 0.0), end)  # 0 for a hand-built s (tests)
+        e_rest = 8 * (sensed * arr + s["dram"] * DRAM_PJ_PER_BIT) * 1e-12 + e_mac
         per = {"sense": 8 * sensed * e["periphery"] * lv.periph_x * 1e-12,
                "flash": s["n_dies"] * p_die * flash,
                "die": s["n_dies"] * p_die * T_die}
@@ -277,6 +282,7 @@ def evaluate(s: dict, j: Joint, lv: Lever = LEVERS[0]) -> dict:
         row[f"pj_{end}"] = arr + per[MAIN_RULE] / (8 * sensed) * 1e12
         row[f"periph_{end}"] = per[MAIN_RULE] / (8 * sensed) * 1e12
         row[f"E_{end}_mJ"] = (e_rest + per[MAIN_RULE]) * 1e3
+        row[f"E_mac_{end}_mJ"] = e_mac * 1e3
     return row
 
 
@@ -322,11 +328,14 @@ def report(rows: list[dict]) -> str:
          "所以能耗等于功率乘开着的时间（每颗 die 全部 plane 在读时约 0.18 W）。",
          "- 外围耗电规则：主结果按“读闪存期间一直开”算（快读要保持字线和块的偏置电压，读的间隙也开着；"
          "层与层之间要换块，可以关）。下界“只在感测时开”，上界“整个只看 die 时间都开”（包括等 IO 和主芯片）。"
-         "固定 tR 的旧模型也按同一规则算，所以它的中间档是 94 ms，不是 `llm-nand` 里的 91 ms。",
+         "固定 tR 的旧模型也按同一规则算，并且算了乘加能耗，所以它的中间档和 `llm-nand` 里的不一样。",
          "- 位线预充（bitline precharge）：感测前把位线充到一个电压；位线摆幅（bitline swing）：感测时位线电压的变化幅度。"
          "位线电容大，这两项决定位线能耗。",
          "- 比特预算（bit budget）：一个 token 在一层里所有被选专家位宽之和的平均上限；"
-         "原来 top-8 × 4 bit 是 32。", ""]
+         "原来 top-8 × 4 bit 是 32。",
+         "- 乘加能耗（MAC energy）：每 token 的能耗包括键合 CMOS 上的乘加（乐观 / 中间 / 悲观每次 "
+         "0.22 / 0.32 / 1.1 pJ，Simba 16 nm 实测和 Horowitz 45 nm）和主芯片的注意力、路由运算（每次算半个乘加），"
+         "自 2027-01-01 起算进去（`compute_energy`）。", ""]
     for b in dict.fromkeys(r["base"] for r in rows):
         br = [r for r in rows if r["base"] == b and r["lever"] == "none"]
         L += [f"## {BASE_LABEL[b]}", "",

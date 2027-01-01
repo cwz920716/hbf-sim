@@ -7,8 +7,9 @@ case, adds one circuit change at a time, and marks each as sourced or a guess.
 
 Every row is the ``state_read`` main config (``fav`` + ``coact_dp``) and its ``evaluate``; only
 the array parameters and the periphery factor change. MAC energy on the bonded CMOS and the
-flash-to-SoC link are not in ``state_read``'s energy (see ``MAC_NOTE``). Nothing here is a
-measurement of this design.
+flash-to-SoC link: the MACs are in ``state_read``'s energy since 2027-01-01
+(``compute_energy``); the link is not (see ``MAC_NOTE``). Nothing here is a measurement of this
+design.
 """
 
 from __future__ import annotations
@@ -59,7 +60,9 @@ STEPS = [
          "分段位线（divided bitline）有论文和专利（地址相关分段位线 NAND；US9613704 分层位线），"
          "没读到能耗数；减半是猜的"),
     Step("sa", "+ 感测放大器和页缓冲 325 → 100 fJ/位线", _SA, TIER, False, False,
-         "325 fJ 本身是 Ko 等 2026 的建模假设，100 fJ 是本模型的低端，都没有实测"),
+         "没找到 3D NAND 的实测。325 fJ 是 Ko 等 2026 用 350 nm 工艺库做的 SPICE 仿真（电流感测）；"
+         "Makino 与 Tanzawa 2024 的 180 nm 测试电路感测节点 0.1 pF 从 3 V 充到 2 V，约 0.6 pJ/位线；"
+         "100 fJ 是按感测节点约 20 fF、2 V、2.5 V 供电推的，20 fF 是猜的"),
     Step("vpp", "+ 电荷泵改由手机电源芯片外部升压供（VPP），泵耗 × 0.47", _SA, VPP, False, False,
          "外部 VPP 有专利（US9928918：5 V 升 20 V 只要 10 级泵，3.3 V 要 24 级，效率更高，没给数）；"
          "× 0.47 是泵效率 0.4 对升压转换器约 0.85 的猜测，手机要多一路电源"),
@@ -67,8 +70,9 @@ STEPS = [
          "外围分解有出处（Haque 与 Mossa 2023），改 1.2 V 没有出处（D92）"),
 ]
 
-MAC_NOTE = ("没算的两项：键合 CMOS 上的乘加（MAC）能耗按 prefill 的中间档 0.3 pJ/次，每 token 约 320 亿次乘加就是"
-            "约 10 mJ 以上（推测解码多验的位置另算）；闪存到 SoC 的数据只有激活，很小。")
+MAC_NOTE = ("乘加（MAC）能耗已算进每行（中间档每次 0.32 pJ，出处见 compute_energy：Simba 16 nm 实测）："
+            "每 token 约 427 亿次键合 CMOS 乘加，加上主芯片 947 亿次运算（8192 长上下文的注意力和路由，每次算半个乘加），"
+            "推测解码每保留一个 token 要算 4/2.95 个位置。没算的是闪存到 SoC 的数据传输，只有激活，很小。")
 
 
 def rows() -> list[dict]:
@@ -86,6 +90,7 @@ def rows() -> list[dict]:
         part = {k: 8 * sensed * e[k] * 1e-9 for k in ("bitline", "sense_amp", "cell_current", "wordline")}
         part["periphery"] = s["n_dies"] * p_die0 * px * flash * 1e3
         part["dram"] = 8 * s["dram"] * DRAM_PJ_PER_BIT * 1e-9
+        part["mac"] = r["E_mac_mid_mJ"]
         out.append({"key": st.key, "label": st.label, "sourced": st.sourced, "source": st.source,
                     "E_mid_mJ": r["E_mid_mJ"], "T_mid_ms": r["T_mid_ms"], "T_die_ms": r["T_die_ms"],
                     **{f"{k}_mJ": v for k, v in part.items()}})
@@ -96,12 +101,12 @@ def report(rs: list[dict]) -> str:
     L = ["# 读能耗还能降多少（探索性，未校准）", "",
          "中间档 3.5 W，每 token 固定 8 个专家、4 bit。20 ms 要每 token 70 mJ。每行在上一行基础上再加一项。"
          "“有出处”指数字来自论文或规格书；“推测”指方向有人提过或做过，但这里用的数是猜的。", "",
-         "| 手段（累加） | 依据 | 位线 | 感测放大器 | 外围 | 其余 | 每 token 能耗 mJ | 中间档 ms |",
-         "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+         "| 手段（累加） | 依据 | 位线 | 感测放大器 | 外围 | 乘加 | 其余 | 每 token 能耗 mJ | 中间档 ms |",
+         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in rs:
         rest = r["cell_current_mJ"] + r["wordline_mJ"] + r["dram_mJ"]
         L.append(f"| {r['label']} | {'有出处' if r['sourced'] else '推测'} | {r['bitline_mJ']:.1f} | "
-                 f"{r['sense_amp_mJ']:.1f} | {r['periphery_mJ']:.1f} | {rest:.1f} | {r['E_mid_mJ']:.1f} | "
+                 f"{r['sense_amp_mJ']:.1f} | {r['periphery_mJ']:.1f} | {r['mac_mJ']:.1f} | {rest:.1f} | {r['E_mid_mJ']:.1f} | "
                  f"{r['T_mid_ms']:.1f} |")
     L += ["", f"其余 = 单元电流 + 字线 + DRAM（DRAM 固定 {rs[0]['dram_mJ']:.1f} mJ）。只看 die 的时间是 "
           f"{rs[-1]['T_die_ms']:.1f} ms。", "", MAC_NOTE, "", "## 每项的依据", ""]

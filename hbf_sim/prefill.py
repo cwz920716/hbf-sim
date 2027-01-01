@@ -74,11 +74,8 @@ LEVER_CHUNK = 1024
 UFS5_GBPS = 10.8  # UFS 5.0 specification's data rate (not yet in phones; phone_package NOT_FOUND)
 WIDE_LINK_GBPS = 32.0  # placeholder: a link to the SoC four times UFS 4.1's, no part cited
 
-# Energy per multiply-accumulate in the bonded datapath (INT4 weight x BF16 activation, wide
-# accumulate) and per main-chip operation (half a MAC). Placeholders scaled from Horowitz,
-# "Computing's energy problem", ISSCC 2014, 45 nm: 8-bit integer multiply 0.2 pJ, 16-bit float
-# multiply 1.1 pJ, 16-bit float add 0.4 pJ, 32-bit float add 0.9 pJ.
-MAC_PJ = {"opt": 0.1, "mid": 0.3, "pess": 1.0}
+# Energy per multiply-accumulate: compute_energy.MAC_PJ (Simba 16 nm measured; Horowitz 45 nm).
+from .compute_energy import MAC_PJ  # noqa: E402
 
 PREFILL_PLACEHOLDERS: dict[str, str] = {
     "chunk": "Chunk sizes are swept; holding a chunk's vectors on each die (x and h, "
@@ -88,8 +85,9 @@ PREFILL_PLACEHOLDERS: dict[str, str] = {
              "datapath are not modelled beyond MAC energy.",
     "mha": "MLA prefilled in multi-head form: kv_b (8.4M weights a layer, INT4) read from DRAM "
            "once per chunk and every earlier key decompressed again per chunk.",
-    "mac_pj": "0.1 / 0.3 / 1.0 pJ per MAC in the datapath, half that per main-chip operation, "
-              "scaled from Horowitz ISSCC 2014 (45 nm); no measurement of this design.",
+    "mac_pj": "0.22 / 0.32 / 1.1 pJ per MAC in the datapath, half that per main-chip operation: "
+              "Simba (16 nm, 8-bit, measured 0.11 / 0.16 pJ per op) and Horowitz ISSCC 2014 "
+              "(45 nm, 8-bit multiply + 32-bit float add); no measurement of this design.",
     "overlap": "T_overlap assumes main chip, planes and vector link overlap perfectly across "
                "sub-chunks; the simulator itself runs them one after another within a layer.",
     "power_burst": "Sustained power is applied to the whole prefill; a phone can draw more for a "
