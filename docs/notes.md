@@ -22,6 +22,7 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 | # | 决定 | 理由 | 状态 |
 | --- | --- | --- | --- |
+| D100 | 键合 CMOS 改用整数乘加单元（FP32 累加）作为选项：INT8 × INT4 每通道比例 0.458 pJ（中间档，28 nm）、INT4 × INT4 0.404 pJ；全部推测 + 上下文 4K 时中间档 26.0 / 25.4 ms；键合 CMOS 按 5 nm 级算则 21.8 / 21.3 ms。主路线仍用 BF16 激活 | 用户：“我们只需要int4 mac和fp32 accum”“可能也要int8xint4”。两种都要量化激活（INT8 或 INT4），和“激活 BF16”的规则不同，待用户定；键合 CMOS 工艺没有公开 | proposed |
 | D99 | 追 20 ms 的手段叠加（route-20ms）：有出处 + 每轮猜 3 个 token + FIGNA 整数乘加 + 五项闪存推测 + 平均上下文 4K，中间档 26.5 ms（92.6 mJ，差 22.6 mJ）；乐观档只用有出处的加 m = 3 就到 19.1 ms。主配置仍是 m = 4 | FIGNA 比例套到 KVNAND 是推测；上下文 4K 是使用场景假设，不是电路改动。用户：“继续追 20 ms” | proposed |
 | D98 | 乘加能耗换出处：键合 CMOS 每次乘加 0.31 / 1.09 / 1.5 pJ（FIGNA 15 nm 综合、KVNAND 20 nm 键合 CMOS、Horowitz 45 nm FP16），主芯片每次运算 0.235 / 0.235 / 0.47 pJ（三星 4 nm 手机 NPU FP16 实测，悲观翻倍是猜的）。中间档最好 50.9 → 62.3 ms；乘加加 DRAM 已超过 20 ms 的 70 mJ 预算。取代 D97 的取值 | Simba 是 8 bit、16 nm 近阈值电压的研究芯片，不是 INT4 × BF16，也不是键合 CMOS 或手机 NPU。用户：“重新核实mac功耗，为什么用simba的芯片数据，不合理” | proposed |
 | D97 | 每 token 能耗算上乘加：键合 CMOS 每次乘加 0.22 / 0.32 / 1.1 pJ（Simba 16 nm 实测两档、Horowitz 45 nm），主芯片运算按半个乘加；prefill 一起换。中间档最好 42.6 → 50.9 ms；感测放大器 325 fJ 没找到实测，保留并写准出处（350 nm SPICE） | 三个取值都不是 INT4 × BF16、也不是键合 CMOS 工艺；主芯片注意力按 8192 上下文算，占乘加能耗一半。用户：“both” | proposed |

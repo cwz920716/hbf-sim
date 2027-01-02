@@ -17,3 +17,15 @@ def test_report_marks_kinds():
     md = report(rows())
     for k in ("有出处", "推测", "设置", "工作负载"):
         assert k in md
+
+
+def test_integer_datapaths():
+    from hbf_sim.compute_energy import int_mac_pj
+    from hbf_sim.route_20ms import datapath_rows
+    ch, g32 = int_mac_pj("w4a8", None), int_mac_pj("w4a8", 32)
+    assert all(g32[e] > ch[e] for e in ch)
+    assert int_mac_pj("w4a4", None)["mid"] < ch["mid"]
+    ds = {d["dp"]: d for d in datapath_rows()}
+    assert ds["w4a8_ch"]["E_mid_mJ_0"] < ds["fp"]["E_mid_mJ_0"]
+    assert ds["w4a8_ch_n5"]["E_mid_mJ_2"] < ds["w4a8_ch"]["E_mid_mJ_2"]
+    assert ds["w4a4_ch"]["activation"] == "INT4"

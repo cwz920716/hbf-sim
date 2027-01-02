@@ -276,7 +276,7 @@ def evaluate(s: dict, j: Joint, lv: Lever = LEVERS[0]) -> dict:
         e = per_bit(ak, s["planes"], s["page"], s["t_eff_us"], s["hold"], lv.array)
         arr = e["total"] - e["periphery"]
         e_mac = energy_J(s.get("macs_routed", 0.0) * j.routed_x + s.get("macs_other", 0.0),
-                         s.get("main_ops", 0.0), end)  # 0 for a hand-built s (tests)
+                         s.get("main_ops", 0.0), end, s.get("mac_pj"))  # 0 for a hand-built s
         e_rest = 8 * (sensed * arr + s["dram"] * DRAM_PJ_PER_BIT) * 1e-12 + e_mac
         per = {"sense": 8 * sensed * e["periphery"] * lv.periph_x * 1e-12,
                "flash": s["n_dies"] * p_die * flash,
