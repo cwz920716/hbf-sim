@@ -34,6 +34,12 @@ from .state_read import JOINTS, PRE_SWITCH_NS, Lever, evaluate, run_read
 
 TARGET_MJ = 70.0  # 20 ms at 3.5 W
 FIGNA_X = 1 / 2.19
+# Lossless entropy coding of the 4-bit weights (Huffman / ANS). Bits per weight after coding: 3.62 is the
+# entropy of Gaussian weights quantized to INT4 with one absmax scale per 32 (our calculation; Laplace-like
+# weights give 3.28, one scale per 128 gives 2.9 to 3.4). EntroLLM (arXiv 2505.02380) reports 1.39 to 1.62
+# bits on small models, but with its own quantization scheme. K2's real weights were not measured, and the
+# decoder on the bonded CMOS is not counted, so this is a guess.
+ENTROPY_BITS = 3.62
 
 # Datapath on the bonded CMOS: label, activation format, pJ per MAC by end.
 DATAPATHS = {
@@ -61,6 +67,7 @@ class Row:
     m: int
     dp: str
     context: int
+    bits: float = 4.0
 
 
 def _rows() -> list[Row]:
@@ -72,20 +79,28 @@ def _rows() -> list[Row]:
            Row("figna", "+ 键合 CMOS 改用整数乘加单元做 FP16 × INT4（FIGNA）", "推测",
                "FIGNA（HPCA 2024）：和 FP16 浮点单元数值精度一样，FP16 × INT4 时每瓦性能 2.19 倍；"
                "把这个比例套到 KVNAND 的浮点乘加上是推测", "tier", 3, "figna", 8192)]
+    out.append(Row("entropy", f"+ 权重无损熵编码，每个权重平均 {ENTROPY_BITS} 位", "推测",
+                   "无损，精度不变；3.62 位是高斯分布权重按每 32 个一个比例量化到 INT4 后的熵（本项目计算），"
+                   "没有量过 K2 的真实权重，键合 CMOS 上的解码器能耗没算", "tier", 3, "figna", 8192, ENTROPY_BITS))
     for k in ("bl08", "seg", "sa", "vpp", "ctl12"):
-        out.append(Row(k, f[k].label, "推测", f[k].source, k, 3, "figna", 8192))
+        out.append(Row(k, f[k].label, "推测", f[k].source, k, 3, "figna", 8192, ENTROPY_BITS))
     out.append(Row("ctx4k", "+ 平均上下文 4096 个 token（原来 8192）", "工作负载",
-                   "不是电路改动，是对使用场景的假设：注意力运算和 KV 缓存读取减半", "ctl12", 3, "figna", 4096))
+                   "不是电路改动，是对使用场景的假设：注意力运算和 KV 缓存读取减半", "ctl12", 3, "figna", 4096,
+                   ENTROPY_BITS))
     return out
 
 
 _CACHE: dict = {}
 
 
-def _eval(flash: str, m: int, dp: str, context: int) -> dict:
+def _eval(flash: str, m: int, dp: str, context: int, bits: float = 4.0) -> dict:
     if (m, context) not in _CACHE:
         _CACHE[(m, context)] = run_read("fav", "coact_dp", 6, m=m, context=context)
     s = {**_CACHE[(m, context)], "mac_pj": DATAPATHS[dp][2]}
+    if bits != 4.0:  # fewer bits sensed: every flash byte is a weight; sensing time shrinks with it
+        x = bits / 4.0
+        s.update(routed=s["routed"] * x, shared=s["shared"] * x, rest=s["rest"] * x,
+                 T_sim=s["T_sim"] - s["flash_s"] * (1 - x), flash_s=s["flash_s"] * x)
     st = next(x for x in FLASH_STEPS if x.key == flash)
     j = next(x for x in JOINTS if x.key == "none")
     return evaluate(s, j, Lever(st.key, st.label, st.array, periph(st.pump_x, st.ctl12), PRE_SWITCH_NS, st.source))
@@ -97,11 +112,33 @@ def _pick(e: dict) -> dict:
 
 def rows() -> list[dict]:
     return [{"key": r.key, "label": r.label, "kind": r.kind, "source": r.source, "m": r.m, "dp": r.dp,
-             "context": r.context, **_pick(_eval(r.flash, r.m, r.dp, r.context))} for r in _rows()]
+             "context": r.context, **_pick(_eval(r.flash, r.m, r.dp, r.context, r.bits))} for r in _rows()]
 
 
 # Levels at which the datapaths are compared: sourced flash + m = 3; all flash guesses; + context 4K.
 LEVELS = (("有出处 + 猜 3 个", "tier", 8192), ("+ 五项闪存推测", "ctl12", 8192), ("+ 上下文 4096", "ctl12", 4096))
+
+
+def acceptance_rows() -> list[dict]:
+    """The last row of the route at other acceptance rates and draft lengths. NVIDIA's EAGLE-3 draft for
+    Kimi-K2.5 (model card, MT-Bench, 3 draft tokens) keeps 2.34 to 3.43 tokens per step, about 2.8 on
+    average, which is 1 + a + a^2 + a^3 (our m = 4) at a of about 0.77 (0.65 to 0.9 by category)."""
+    last = _rows()[-1]
+    out = []
+    for a in (0.7, 0.8, 0.9):
+        for m in (3, 4, 5):
+            s = run_read("fav", "coact_dp", 6, m=m, context=last.context, alpha=a)
+            key = ("alpha", a, m, last.context)
+            _CACHE[key] = s
+            st = next(x for x in FLASH_STEPS if x.key == last.flash)
+            j = next(x for x in JOINTS if x.key == "none")
+            x = last.bits / 4.0
+            s = {**s, "mac_pj": DATAPATHS[last.dp][2], "routed": s["routed"] * x, "shared": s["shared"] * x,
+                 "rest": s["rest"] * x, "T_sim": s["T_sim"] - s["flash_s"] * (1 - x), "flash_s": s["flash_s"] * x}
+            e = evaluate(s, j, Lever(st.key, st.label, st.array, periph(st.pump_x, st.ctl12), PRE_SWITCH_NS,
+                                     st.source))
+            out.append({"alpha": a, "m": m, **_pick(e)})
+    return out
 
 
 def datapath_rows() -> list[dict]:
@@ -116,7 +153,7 @@ def datapath_rows() -> list[dict]:
     return out
 
 
-def report(rs: list[dict], ds: list[dict] | None = None) -> str:
+def report(rs: list[dict], ds: list[dict] | None = None, acc: list[dict] | None = None) -> str:
     L = ["# 追 20 ms：目前找到的手段叠加（探索性，未校准）", "",
          "中间档 3.5 W，20 ms 要每 token 70 mJ。规则：每 token 固定 8 个专家，权重 4 bit，KV 缓存和激活 BF16，标准 1T K2。"
          "每行在上一行基础上再加一项。“有出处”指数字来自论文或规格书；“推测”指方向有出处、这里用的数是猜的；"
@@ -131,6 +168,14 @@ def report(rs: list[dict], ds: list[dict] | None = None) -> str:
           f"{last['E_mid_mJ'] - TARGET_MJ:.1f} mJ；只看 die 的时间是 {last['T_die_ms']:.1f} ms。", "",
           "## 每项的依据", ""]
     L += [f"- {r['label']}：{r['source']}" for r in rs]
+    if acc:
+        L += ["", "## 猜中率（acceptance rate）的影响", "",
+              "上面都按每个猜测 token 被接受的概率 0.8 算。本模型的“每轮猜几个”是每轮一起算的位置数 m，含验证时白得的 1 个。"
+              "NVIDIA 给 Kimi-K2.5 训练的 EAGLE-3 草稿模型（模型卡，MT-Bench，草稿 3 个，即 m = 4）平均每轮留下约 2.8 个 token"
+              "（人文 2.34、数学 3.43），按 1 + a + a² + a³ 折算，接受概率平均约 0.77，按类别约 0.65 到 0.9。"
+              "下表是主路线最后一行在不同接受概率和 m 下的结果。", "",
+              "| 接受概率 | 每轮猜几个 | 中间档 mJ | 中间档 ms |", "| --- | --- | --- | --- |"]
+        L += [f"| {a['alpha']:.1f} | {a['m']} | {a['E_mid_mJ']:.1f} | {a['T_mid_ms']:.1f} |" for a in acc]
     if ds:
         L += ["", "## 键合 CMOS 乘加单元换成整数单元（要量化激活，待定）", "",
               "INT8 × INT4 要把激活量化到 INT8，INT4 × INT4 要量化到 INT4，都和“激活 BF16”的规则不同，所以不放进上面的主路线。"
@@ -152,9 +197,10 @@ def report(rs: list[dict], ds: list[dict] | None = None) -> str:
 
 
 def route_20ms(out: str | Path = "results") -> list[dict]:
-    rs, ds = rows(), datapath_rows()
+    rs, ds, acc = rows(), datapath_rows(), acceptance_rows()
     from .sweep import write_csv
     write_csv(rs, Path(out) / "route_20ms.csv")
     write_csv(ds, Path(out) / "route_20ms_datapath.csv")
-    (Path(out) / "route_20ms.md").write_text(report(rs, ds))
+    write_csv(acc, Path(out) / "route_20ms_acceptance.csv")
+    (Path(out) / "route_20ms.md").write_text(report(rs, ds, acc))
     return rs
