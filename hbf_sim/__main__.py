@@ -105,6 +105,13 @@ def cmd_periphery_bitline(a) -> int:
     return 0
 
 
+def cmd_route_20ms(a) -> int:
+    from .route_20ms import route_20ms
+    rows = route_20ms(a.out)
+    print(f"{len(rows)} rows; wrote {Path(a.out) / 'route_20ms.md'}")
+    return 0
+
+
 def cmd_read_energy_stack(a) -> int:
     from .read_energy_stack import read_energy_stack
     rows = read_energy_stack(a.out)
@@ -249,6 +256,10 @@ def main(argv=None) -> int:
                                                   "best mid-end case, sourced vs guessed")
     rs.add_argument("--out", default="results")
     rs.set_defaults(fn=cmd_read_energy_stack)
+    r2 = sub.add_parser("route-20ms", help="exploratory: every change toward a 20 ms token at the "
+                        "mid end, stacked")
+    r2.add_argument("--out", default="results")
+    r2.set_defaults(fn=cmd_route_20ms)
     q = sub.add_parser("llm-nand", help="exploratory: a NAND die made only for LLM inference, "
                                         "change by change (cited values and placeholders)")
     q.add_argument("--out", default="results")

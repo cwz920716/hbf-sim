@@ -136,10 +136,16 @@ def _cfg(c: Case, **kw):
     return cfg, lev
 
 
-def run_read(base_key: str, read_key: str, moe_layers: int | None = 6) -> dict:
+def run_read(base_key: str, read_key: str, moe_layers: int | None = 6,
+             m: int | None = None, context: int | None = None) -> dict:
+    """``m`` (draft positions per pass) and ``context`` override the base case when given."""
     c = BASES[base_key]
     kw = dict(next(r[2] for r in READS if r[0] == read_key))
+    if context is not None:
+        kw["context"] = context
     cfg, lev = _cfg(c, **kw)
+    if m is not None:
+        lev = replace(lev, m=m)
     r = simulate(cfg, lev, moe_layers)
     tau = r["tau"] if r["tau"] > 0 else 1.0
     shared = bytes_breakdown()["shared_GB"] * 1e9 / tau
