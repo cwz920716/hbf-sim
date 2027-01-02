@@ -22,6 +22,7 @@ open questions settled it, while the plan as a whole still awaits approval.
 
 | # | 决定 | 理由 | 状态 |
 | --- | --- | --- | --- |
+| D98 | 乘加能耗换出处：键合 CMOS 每次乘加 0.31 / 1.09 / 1.5 pJ（FIGNA 15 nm 综合、KVNAND 20 nm 键合 CMOS、Horowitz 45 nm FP16），主芯片每次运算 0.235 / 0.235 / 0.47 pJ（三星 4 nm 手机 NPU FP16 实测，悲观翻倍是猜的）。中间档最好 50.9 → 62.3 ms；乘加加 DRAM 已超过 20 ms 的 70 mJ 预算。取代 D97 的取值 | Simba 是 8 bit、16 nm 近阈值电压的研究芯片，不是 INT4 × BF16，也不是键合 CMOS 或手机 NPU。用户：“重新核实mac功耗，为什么用simba的芯片数据，不合理” | proposed |
 | D97 | 每 token 能耗算上乘加：键合 CMOS 每次乘加 0.22 / 0.32 / 1.1 pJ（Simba 16 nm 实测两档、Horowitz 45 nm），主芯片运算按半个乘加；prefill 一起换。中间档最好 42.6 → 50.9 ms；感测放大器 325 fJ 没找到实测，保留并写准出处（350 nm SPICE） | 三个取值都不是 INT4 × BF16、也不是键合 CMOS 工艺；主芯片注意力按 8192 上下文算，占乘加能耗一半。用户：“both” | proposed |
 | D96 | 读能耗叠加表（read-energy-stack）：从中间档最好情况（149 mJ、42.6 ms）逐项加手段，只用有出处的到 41.5 ms，六项推测全加到 68.5 mJ、19.6 ms；不改主配置 | 位线 0.8 V 电源、分段位线、感测放大器 100 fJ、外部 VPP、控制器 1.2 V 都没有实测数；乘加能耗没算。用户：“查怎么降读能耗” | proposed |
 | D94 | 不降精度、不减专家：每 token 固定 8 个专家、4 bit；PR #13 门控分数降精度、按 token 选位宽和只减专家个数（8 留 6 等）都只作对照。中间档最好 42.5 ms（位线 0.5 V，预充 1.2 V + 外围 2.5 V）/ 48.9 ms（0.7 V） | 用户 12-31：“不能降精度”，随后“减专家也不行” | proposed |

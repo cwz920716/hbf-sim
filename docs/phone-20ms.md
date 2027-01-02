@@ -7,6 +7,30 @@
 完整结果在 `results/phone_target.md` 和 `results/phone_target.csv`，代码在
 `hbf_sim/phone_target.py`，命令是 `python -m hbf_sim phone-target`。
 
+## 2027-01-02：重新核实乘加能耗
+
+用户指出用 Simba 的数据不合理。当初选 Simba，是因为它是流片实测的推理芯片，不是综合估计；但它是 8 bit × 8 bit、16 nm、
+0.42 到 0.52 V 近阈值电压下的数，既不是 4 bit 权重 × BF16 激活，也不是闪存键合 CMOS（bonded CMOS）的工艺，
+拿来算手机主芯片的 BF16 注意力（attention）也不对，两处都偏低。这次分开取值。先定义术语：综合（synthesis）是把电路描述
+用工艺库变成门电路并估功耗，没有流片；FP16 × INT4 乘加是 4 bit 整数权重和 16 bit 浮点激活相乘再累加，本模型的专家就是这样；
+NPU（neural processing unit）是手机芯片里专做神经网络的单元。
+
+**键合 CMOS 上的乘加**（每次乘加，乐观 / 中间 / 悲观）：
+
+- 0.31 pJ：FIGFLEX（arXiv 2610.30480）表 VII 里 FIGNA 的 FP16 × INT4 引擎，NanGate 15 nm 综合，1 GHz，128 × 128 个乘加共 5.04 W（含片上 SRAM）。
+- 1.09 pJ：KVNAND（arXiv 2512.03608），逻辑放在每个 plane 下的键合 CMOS 上，照 Lincoln 设计，综合后按 20 nm 缩放：
+  每个 plane 16 个浮点乘加（FMAC）、400 MHz、带 8 KB 缓冲，共 6.98 mW。它和本模型的结构最接近，所以作中间档。
+- 1.5 pJ：Horowitz（ISSCC 2014，45 nm）16 bit 浮点乘 1.1 pJ + 加 0.4 pJ，即 4 bit 先反量化成 FP16 再乘加，只算运算。
+
+键合 CMOS 用什么工艺节点没有公开（Kioxia 只说 CBA 用“标准 CMOS 逻辑工艺”），15 到 45 nm 把它框住。三个都不是流片实测。
+
+**主芯片上的运算**（注意力和路由，每次运算，一次乘加算两次）：0.235 pJ，来自三星 4 nm 旗舰手机 NPU（JSSC 2023）
+在 DeepLabV3 上实测的 4.26 TFLOPS/W（FP16），乐观档和中间档都用它；悲观档翻倍到 0.47 pJ，理由是注意力让阵列比卷积网络更闲，这是猜的。
+
+**结果：** 中间档每 token 乘加能耗从 28.8 变成 68.8 mJ（键合 CMOS 46.5、主芯片 22.3）。中间档最好情况从 50.9 ms 变成 62.3 ms（218 mJ），
+什么都不改的是 71.3 ms；乐观档 20.6 ms，悲观档 146 ms。读能耗叠加表六项推测全加后是 137.3 mJ、39.2 ms。
+3.5 W 下 20 ms 只能用 70 mJ，光乘加和 DRAM 就有 78.7 mJ，所以闪存读能耗降到零也只到 22.5 ms；要到 20 ms，键合 CMOS 的乘加也得降。
+
 ## 2027-01-01：算上乘加能耗，并核对感测放大器
 
 用户选了两项都做：找感测放大器能耗的实测数，把乘加能耗算进模拟器。先定义术语。乘加（MAC，multiply-accumulate）是一次乘法加一次累加，

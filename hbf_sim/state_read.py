@@ -334,8 +334,9 @@ def report(rows: list[dict]) -> str:
          "- 比特预算（bit budget）：一个 token 在一层里所有被选专家位宽之和的平均上限；"
          "原来 top-8 × 4 bit 是 32。",
          "- 乘加能耗（MAC energy）：每 token 的能耗包括键合 CMOS 上的乘加（乐观 / 中间 / 悲观每次 "
-         "0.22 / 0.32 / 1.1 pJ，Simba 16 nm 实测和 Horowitz 45 nm）和主芯片的注意力、路由运算（每次算半个乘加），"
-         "自 2027-01-01 起算进去（`compute_energy`）。", ""]
+         "0.31 / 1.09 / 1.5 pJ：FIGNA 15 nm 综合、KVNAND 键合 CMOS 20 nm、Horowitz 45 nm FP16）和主芯片的注意力、路由运算"
+         "（每次运算 0.235 / 0.235 / 0.47 pJ，三星 4 nm 手机 NPU 的 FP16 实测，悲观档翻倍是猜的），"
+         "自 2027-01-01 起算进去，2027-01-02 换了出处（`compute_energy`）。", ""]
     for b in dict.fromkeys(r["base"] for r in rows):
         br = [r for r in rows if r["base"] == b and r["lever"] == "none"]
         L += [f"## {BASE_LABEL[b]}", "",

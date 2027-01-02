@@ -3,28 +3,38 @@
 Asked for on 2027-01-01 ("both": count the MAC energy on the bonded CMOS). Until then the
 decode energy in ``state_read`` was read energy only (array, periphery, DRAM).
 
-Per MAC in the bonded datapath (INT4 weight x BF16 activation, wide accumulate), three ends:
+Per MAC in the bonded datapath (INT4 weight x BF16 activation), three ends. Re-sourced on
+2027-01-02 after the user said the Simba figures (16 nm INT8 x INT8 at 0.42-0.52 V, a research
+inference chip) did not fit: they are neither INT4 x BF16 nor a NAND bonded-CMOS process.
 
-- opt 0.22 pJ: Simba (NVIDIA, MICRO 2019 / CACM 2021), TSMC 16 nm, 8-bit, measured
-  0.11 pJ/op core power at 0.42 V on a peak-utilisation benchmark; 2 ops per MAC.
-- mid 0.32 pJ: the same chip as a 36-chiplet system, 0.16 pJ/op at 0.52 V.
-- pess 1.1 pJ: Horowitz, "Computing's energy problem", ISSCC 2014, 45 nm: 8-bit integer
-  multiply 0.2 pJ + 32-bit float add 0.9 pJ (arithmetic only, no buffer reads).
+- opt 0.31 pJ: FIGNA (FP16 x INT4 GEMM engine) as synthesised in FIGFLEX (arXiv 2610.30480),
+  NanGate 15 nm, 1 GHz: 5.04 W chip power for 128 x 128 MACs (on-chip SRAM included).
+- mid 1.09 pJ: KVNAND (arXiv 2512.03608), logic on the bonded CMOS under each plane, design after
+  Lincoln, synthesised and scaled to 20 nm: 6.98 mW per plane for 16 FMACs at 400 MHz with an
+  8 KB buffer; the closest published setting to ours.
+- pess 1.5 pJ: Horowitz, ISSCC 2014, 45 nm: 16-bit float multiply 1.1 pJ + add 0.4 pJ
+  (INT4 dequantised to FP16 first; arithmetic only).
 
-None of these is INT4 x BF16 and none is a NAND bonded-CMOS process; the node of that CMOS is
-not known. A main-chip operation (attention over the KV cache, router) costs half a MAC, as in
-``prefill``. Experts served from the DRAM cache run on the main chip but are counted at the
-datapath's MAC energy here (same count of MACs).
+The node of a bonded NAND CMOS wafer is not published (Kioxia CBA: "a standard CMOS logic
+process"); 15-45 nm brackets it.
+
+Main-chip operations (attention over the KV cache in BF16, router) use a phone NPU instead:
+0.235 pJ per operation (2 per MAC) = Samsung 4 nm flagship NPU, JSSC 2023, measured
+4.26 TFLOPS/W in FP16 on DeepLabV3, for opt and mid. Pess doubles it (attention keeps the
+array less busy than a CNN; a guess). Experts served from the DRAM cache run on the main chip
+but are counted at the datapath's MAC energy here (same count of MACs).
 """
 
 from __future__ import annotations
 
-MAC_PJ = {"opt": 0.22, "mid": 0.32, "pess": 1.1}
+MAC_PJ = {"opt": 0.31, "mid": 1.09, "pess": 1.5}
+MAIN_OP_PJ = {"opt": 0.235, "mid": 0.235, "pess": 0.47}
 
 MAC_SOURCES = {
-    "Simba (Shao et al., MICRO 2019; CACM 2021), 16 nm, 0.11 / 0.16 pJ per op":
-        "https://people.eecs.berkeley.edu/~ysshao/assets/papers/shao2021-cacm.pdf",
+    "FIGFLEX (arXiv 2610.30480), Table VII: FIGNA FP16 x INT4, NanGate 15 nm": "https://arxiv.org/abs/2610.30480",
+    "KVNAND (arXiv 2512.03608), Table I: bonded-CMOS logic per plane, 20 nm": "https://arxiv.org/abs/2512.03608",
     "Horowitz, Computing's energy problem, ISSCC 2014 (45 nm)": "https://doi.org/10.1109/ISSCC.2014.6757323",
+    "Samsung 4 nm 8K-MAC NPU, JSSC 2023: 4.26 TFLOPS/W FP16": "https://ieeexplore.ieee.org/document/9916240",
 }
 
 
@@ -42,4 +52,4 @@ def per_position(cfg) -> dict:
 
 
 def energy_J(macs: float, main_ops: float, end: str) -> float:
-    return 1e-12 * (macs * MAC_PJ[end] + main_ops * MAC_PJ[end] / 2)
+    return 1e-12 * (macs * MAC_PJ[end] + main_ops * MAIN_OP_PJ[end])

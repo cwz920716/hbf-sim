@@ -74,8 +74,9 @@ LEVER_CHUNK = 1024
 UFS5_GBPS = 10.8  # UFS 5.0 specification's data rate (not yet in phones; phone_package NOT_FOUND)
 WIDE_LINK_GBPS = 32.0  # placeholder: a link to the SoC four times UFS 4.1's, no part cited
 
-# Energy per multiply-accumulate: compute_energy.MAC_PJ (Simba 16 nm measured; Horowitz 45 nm).
-from .compute_energy import MAC_PJ  # noqa: E402
+# Energy per MAC (bonded datapath) and per main-chip operation: compute_energy (FIGFLEX/FIGNA 15 nm,
+# KVNAND 20 nm, Horowitz 45 nm; Samsung 4 nm NPU for the main chip).
+from .compute_energy import MAC_PJ, MAIN_OP_PJ  # noqa: E402
 
 PREFILL_PLACEHOLDERS: dict[str, str] = {
     "chunk": "Chunk sizes are swept; holding a chunk's vectors on each die (x and h, "
@@ -85,9 +86,10 @@ PREFILL_PLACEHOLDERS: dict[str, str] = {
              "datapath are not modelled beyond MAC energy.",
     "mha": "MLA prefilled in multi-head form: kv_b (8.4M weights a layer, INT4) read from DRAM "
            "once per chunk and every earlier key decompressed again per chunk.",
-    "mac_pj": "0.22 / 0.32 / 1.1 pJ per MAC in the datapath, half that per main-chip operation: "
-              "Simba (16 nm, 8-bit, measured 0.11 / 0.16 pJ per op) and Horowitz ISSCC 2014 "
-              "(45 nm, 8-bit multiply + 32-bit float add); no measurement of this design.",
+    "mac_pj": "0.31 / 1.09 / 1.5 pJ per MAC in the datapath (FIGNA FP16 x INT4 at 15 nm, KVNAND "
+              "bonded-CMOS logic at 20 nm, Horowitz 45 nm FP16), 0.235 / 0.235 / 0.47 pJ per "
+              "main-chip operation (Samsung 4 nm phone NPU, 4.26 TFLOPS/W FP16 measured; pess "
+              "doubled, a guess); no measurement of this design.",
     "overlap": "T_overlap assumes main chip, planes and vector link overlap perfectly across "
                "sub-chunks; the simulator itself runs them one after another within a layer.",
     "power_burst": "Sustained power is applied to the whole prefill; a phone can draw more for a "
@@ -393,7 +395,7 @@ def evaluate(case: PrefillCase, prompt: int, flash_by_n: dict[int, dict],
     for end, (_, pw) in ENDS.items():
         fe = flash_energy(cfg, case, fl, end, sensed, flash_s, t_serial)
         e_dram = 8e-12 * dram * DRAM_PJ_PER_BIT
-        e_mac = 1e-12 * (macs * MAC_PJ[end] + ops * MAC_PJ[end] / 2)
+        e_mac = 1e-12 * (macs * MAC_PJ[end] + ops * MAIN_OP_PJ[end])
         e_read = fe["array"] + fe["flash"] + e_dram
         row[f"flash_pj_{end}"] = (fe["array"] + fe["flash"]) / (8e-12 * sensed)
         row[f"E_read_J_{end}"] = e_read
