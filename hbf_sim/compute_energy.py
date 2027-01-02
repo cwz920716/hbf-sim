@@ -51,5 +51,31 @@ def per_position(cfg) -> dict:
     return {"macs_routed": float(routed), "macs_other": float(plane - routed), "main_ops": float(main_ops)}
 
 
-def energy_J(macs: float, main_ops: float, end: str) -> float:
-    return 1e-12 * (macs * MAC_PJ[end] + main_ops * MAIN_OP_PJ[end])
+# Integer datapaths on the bonded CMOS, pJ per MAC, asked for on 2027-01-02 ("我们只需要int4 mac和fp32
+# accum", "可能也要int8xint4"). Both change the activations from BF16 (see docs), so they are options,
+# not the default. Sources:
+# - opt: OzMAC (arXiv 2402.19376) baseline MAC synthesized in TSMC N5 at 500 MHz: INT8 x INT8 0.167 pJ,
+#   INT4 x INT4 0.031 pJ (Table V). INT8 x INT4 is not given; 0.076 interpolates the two linearly in
+#   (weight bits x activation bits), a guess.
+# - mid: Johnson, "Rethinking floating point for deep learning" (arXiv 1811.01721) Table 3, 28 nm,
+#   0.81 V, 500 MHz: int8/32 MAC PE 283 uW = 0.566 pJ, of which the 8-bit multiply is 0.216 pJ. INT8 x
+#   INT4 halves the multiply (0.458) and INT4 x INT4 quarters it (0.404), accumulator and registers kept:
+#   guesses on a sourced total.
+# - pess: the whole int8/32 PE, 0.566 pJ, whatever the width.
+# FP32 accumulation: products are summed as integers and each partial sum is scaled and added in FP32
+# once per weight-scale group. One FP32 FMA (pJ): mid = Johnson's FP16 FMA PE (1358 uW / 500 MHz =
+# 2.72 pJ) x Horowitz (ISSCC 2014) FP32 / FP16 mult + add = 4.6 / 1.5, so 8.3; opt = that x the N5 /
+# 28 nm ratio of the INT8 MAC (0.167 / 0.566), so 2.5. Both derived.
+INT_MAC_PJ = {"w4a8": {"opt": 0.076, "mid": 0.458, "pess": 0.566},
+              "w4a4": {"opt": 0.031, "mid": 0.404, "pess": 0.566}}
+FP32_FMA_PJ = {"opt": 2.46, "mid": 8.34, "pess": 8.34}
+
+
+def int_mac_pj(kind: str, group: int | None) -> dict:
+    """pJ per MAC by end for an integer datapath; ``group`` = inputs per weight scale (None = one scale
+    per output channel, where the FP32 step is once per ~7K inputs and is left out)."""
+    return {e: v + (FP32_FMA_PJ[e] / group if group else 0.0) for e, v in INT_MAC_PJ[kind].items()}
+
+
+def energy_J(macs: float, main_ops: float, end: str, mac_pj: dict | None = None) -> float:
+    return 1e-12 * (macs * (mac_pj or MAC_PJ)[end] + main_ops * MAIN_OP_PJ[end])
