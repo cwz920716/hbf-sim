@@ -29,3 +29,12 @@ def test_integer_datapaths():
     assert ds["w4a8_ch"]["E_mid_mJ_0"] < ds["fp"]["E_mid_mJ_0"]
     assert ds["w4a8_ch_n5"]["E_mid_mJ_2"] < ds["w4a8_ch"]["E_mid_mJ_2"]
     assert ds["w4a4_ch"]["activation"] == "INT4"
+
+
+def test_entropy_and_acceptance():
+    from hbf_sim.route_20ms import acceptance_rows
+    rs = {r["key"]: r for r in rows()}
+    assert rs["entropy"]["E_mid_mJ"] < rs["figna"]["E_mid_mJ"]
+    acc = {(a["alpha"], a["m"]): a for a in acceptance_rows()}
+    assert abs(acc[(0.8, 3)]["E_mid_mJ"] - rs["ctx4k"]["E_mid_mJ"]) < 1e-6
+    assert acc[(0.9, 3)]["E_mid_mJ"] < acc[(0.8, 3)]["E_mid_mJ"] < acc[(0.7, 3)]["E_mid_mJ"]
