@@ -24,4 +24,5 @@ jobs:
       - run: python -m hbf_sim llm-nand --reduced --out reduced-results
       - run: python -m hbf_sim state-read --reduced --out reduced-results
       - run: python -m hbf_sim read-energy-stack --out reduced-results
+      - run: python -m hbf_sim route-20ms --out reduced-results
       - run: python -m hbf_sim prefill --reduced --out reduced-results --workers 2
