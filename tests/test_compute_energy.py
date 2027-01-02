@@ -12,3 +12,9 @@ def test_mac_energy_counted_in_decode():
         assert abs(r[f"E_mac_{end}_mJ"] - e) < 1e-9
         assert r[f"E_{end}_mJ"] > r[f"E_mac_{end}_mJ"] > 0
     assert MAC_PJ["opt"] < MAC_PJ["mid"] < MAC_PJ["pess"]
+
+
+def test_main_chip_uses_npu_not_datapath():
+    from hbf_sim.compute_energy import MAIN_OP_PJ
+    assert MAIN_OP_PJ["opt"] <= MAIN_OP_PJ["mid"] < MAIN_OP_PJ["pess"]
+    assert abs(energy_J(0, 1e12, "mid") - MAIN_OP_PJ["mid"]) < 1e-12
